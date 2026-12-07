@@ -24,7 +24,11 @@ impl Env {
         let (home, project) = (root.join("home"), root.join("project"));
         std::fs::create_dir_all(home.join(".config/hone")).unwrap();
         std::fs::create_dir_all(project.join(".hone")).unwrap();
-        let e = Self { _tmp: tmp, home, project };
+        let e = Self {
+            _tmp: tmp,
+            home,
+            project,
+        };
         e.user_config("");
         e
     }
@@ -56,7 +60,12 @@ impl Env {
 
     fn json(&self) -> Value {
         let out = self.run(&["strategies", "--json"]);
-        assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("not JSON: {e}"))
     }
 }
@@ -126,14 +135,22 @@ fn test_k9_text_should_show_max_tokens_and_its_origin_in_the_recaller_block() {
     let e = Env::new();
     let user = e.user_config("[memory]\nmax_tokens = 1500\n");
     let out = e.run(&["strategies"]);
-    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let s = String::from_utf8_lossy(&out.stdout).into_owned();
 
     let block = s
         .split("\n\n")
         .find(|b| b.starts_with("memory.recaller"))
         .unwrap_or_else(|| panic!("no memory.recaller block:\n{s}"));
-    assert!(block.contains("\"max_tokens\":1500"), "params line: {block}");
+    assert!(
+        block.contains("\"max_tokens\":1500"),
+        "params line: {block}"
+    );
     let line = block
         .lines()
         .find(|l| l.contains("max_tokens chosen by:"))
@@ -149,11 +166,21 @@ fn test_c3_an_out_of_range_value_should_make_check_exit_2_naming_file_and_key() 
         ("[memory]\nmax_tokens = 100\n", true),
     ] {
         let e = Env::new();
-        let path = if in_project { e.project_config(raw) } else { e.user_config(raw) };
+        let path = if in_project {
+            e.project_config(raw)
+        } else {
+            e.user_config(raw)
+        };
         let out = e.run(&["strategies", "--check"]);
         assert_eq!(out.status.code(), Some(2), "{raw}");
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
-        assert!(err.contains(&path.display().to_string()), "names the file: {err}");
-        assert!(err.contains("memory.max_tokens") && err.contains("200") && err.contains("32000"), "{err}");
+        assert!(
+            err.contains(&path.display().to_string()),
+            "names the file: {err}"
+        );
+        assert!(
+            err.contains("memory.max_tokens") && err.contains("200") && err.contains("32000"),
+            "{err}"
+        );
     }
 }

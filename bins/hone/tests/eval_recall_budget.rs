@@ -48,7 +48,9 @@ impl ModelProvider for Quiet {
         _r: CompletionRequest,
     ) -> Result<Pin<Box<dyn Stream<Item = ProviderEvent> + Send>>, ProviderError> {
         Ok(Box::pin(stream::iter(vec![
-            ProviderEvent::Token { text: "done".to_owned() },
+            ProviderEvent::Token {
+                text: "done".to_owned(),
+            },
             ProviderEvent::Done,
         ])))
     }
@@ -114,10 +116,14 @@ async fn manifest(extra: &str) -> Value {
     std::fs::create_dir_all(base.join("proj")).unwrap();
     std::fs::write(base.join("proj/data.txt"), "x\n").unwrap();
     std::fs::create_dir_all(&out).unwrap();
-    let tasks = TasksFile::from_toml_str("tasks.toml", &format!("{TASKS}{extra}")).unwrap_or_else(|e| panic!("{e}"));
+    let tasks = TasksFile::from_toml_str("tasks.toml", &format!("{TASKS}{extra}"))
+        .unwrap_or_else(|e| panic!("{e}"));
     let b: AgentBuilder = Arc::new(|b: AgentBuild| Ok(agent_for(&b)));
     let run = EvalRunner::with_builder(tasks, base, "mock:default", b)
-        .run(&EvalOptions { out_dir: out, ..Default::default() })
+        .run(&EvalOptions {
+            out_dir: out,
+            ..Default::default()
+        })
         .await
         .unwrap();
     let p: &Path = &run.join("manifest.json");
@@ -146,7 +152,9 @@ async fn test_k10_the_recaller_id_params_should_include_the_default_max_tokens()
     let m = manifest("").await;
     assert_eq!(
         recaller_hash(&m, "default"),
-        canonical_json_sha256(&json!({ "top_k": 5, "exclude_kinds": ["outcome"], "max_tokens": 2000 }))
+        canonical_json_sha256(
+            &json!({ "top_k": 5, "exclude_kinds": ["outcome"], "max_tokens": 2000 })
+        )
     );
 }
 
@@ -155,7 +163,9 @@ async fn test_k10_a_profile_with_its_own_max_tokens_should_hash_differently() {
     let m = manifest(SMALL).await;
     assert_eq!(
         recaller_hash(&m, "small"),
-        canonical_json_sha256(&json!({ "top_k": 5, "exclude_kinds": ["outcome"], "max_tokens": 500 }))
+        canonical_json_sha256(
+            &json!({ "top_k": 5, "exclude_kinds": ["outcome"], "max_tokens": 500 })
+        )
     );
     assert_ne!(recaller_hash(&m, "small"), recaller_hash(&m, "default"));
 }
