@@ -806,8 +806,10 @@ fn fit_by_parts(items: &[(&str, &str)], budget: u32) -> (String, usize) {
             && used + added_tokens(&format!("{head}{}", &content[..window]))
                 > budget.saturating_add(2);
         let line = format!("{head}{content}\n");
-        if !overflows && used + added_tokens(&line) <= budget {
-            used += added_tokens(&line);
+        // Encoded once: a long memory that fits costs a full encode.
+        let line_cost = (!overflows).then(|| added_tokens(&line));
+        if let Some(cost) = line_cost.filter(|c| used + c <= budget) {
+            used += cost;
             block.push_str(&line);
             sent += 1;
             continue;
