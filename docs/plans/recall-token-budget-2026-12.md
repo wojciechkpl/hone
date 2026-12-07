@@ -120,3 +120,37 @@ Tests are written from these points, by a different agent from the one that impl
 - **K10** The `hone-eval` runner's recaller id params include `max_tokens`.
 - **K11** Existing golden values of the recall `params_sha256` (four test files) move to the
   new params; nothing else in those tests changes.
+
+## Round 2 (after review, 2026-12-07)
+
+The review approved round 1 with no blocking defect. These points close its findings.
+
+**Contract additions**
+
+- **K12** The budget counts the recall message exactly as sent (`"# Relevant Memories\n\n"`
+  plus the block), so the context receipt's recall `tokens` never exceed `max_tokens`. The
+  K4 "space left" is measured on that message too. The lower bound stays: receipt tokens
+  `>= max_tokens - 16` when a memory was cut.
+- **K13** When no memory is sent, the memories left out are still listed in the receipt's
+  `dropped`. This can only happen with a programmatic `StrategySelection` below the config
+  floor; retrieval already does the same.
+- **K14** A cut model-written memory keeps its label: its line is exactly
+  `"- (model-written) {prefix} [… cut to fit memory.max_tokens]\n"`.
+- **T1** The 100-token threshold is pinned: exactly 100 tokens left cuts, 99 left leaves out.
+
+**Code (no behaviour change beyond K12–K13)**
+
+- The cut search no longer re-encodes the whole block on every step. Measured on a scratch
+  copy of the round-1 loop: five 60,000-character memories took 20 ms at `max_tokens = 2000`
+  and 217 ms at 32,000 for normal text, but 1.1 s and 15–34 s for long runs without spaces
+  (cl100k is quadratic within one unsplit run).
+- The cap moves into a pure function that can be unit-tested. `derived()` uses
+  `DEFAULT_MEMORY_MAX_TOKENS`. A compile-time or unit check ties `MIN_CUT_TOKENS`, the
+  heading cost and the 200 floor together (K5). Doc comments on `RecallInfo.dropped` and
+  `fetch_relevant_memories` name the cap.
+- New clippy warnings on changed lines go (four `manual_range_contains` in tests, one
+  `collapsible_if` in config); the new test files are run through rustfmt; the `filler()`
+  fixture helper stops re-encoding after every word.
+
+**Docs:** a registered recaller's receipt keeps its own strategy id, so the cap shows there
+only through `tokens` and `dropped`; `hone strategies` and `hone-eval` ids show the value.
