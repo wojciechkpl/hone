@@ -69,14 +69,47 @@ fn mem(id: &str, content: &str, tags: &[&str]) -> Memory {
 }
 
 /// Text of about `tokens` tokens (never fewer): numbered words, so a prefix is checkable.
+/// Sized from a measured tokens-per-word rate, then topped up in small steps, so the text
+/// is not re-encoded after every word.
 fn filler(tag: &str, tokens: u32) -> String {
-    let mut s = String::new();
-    let mut i = 0;
-    while estimate_text_tokens(&s) < tokens {
-        s.push_str(&format!("{tag}-w{i:05} "));
-        i += 1;
+    let words = |n: usize| -> String {
+        (0..n)
+            .map(|i| format!("{tag}-w{i:05}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let per_word = f64::from(estimate_text_tokens(&words(64)) - 4) / 64.0;
+    let mut n = (f64::from(tokens) / per_word) as usize;
+    while estimate_text_tokens(&words(n)) < tokens {
+        n += 1 + n / 100;
     }
-    s.trim_end().to_owned()
+    words(n)
+}
+
+/// The recall message as the agent sends it: its heading plus the block (K12).
+const MSG_HEAD: &str = "# Relevant Memories\n\n";
+
+/// Tokens of the recall message for `block`.
+fn sent_tokens(block: &str) -> u32 {
+    estimate_text_tokens(&format!("{MSG_HEAD}{block}"))
+}
+
+/// A memory `a` whose whole line, after the block heading, uses exactly `max - left` tokens
+/// of the recall message: grown one character at a time, so the target is hit exactly.
+fn memory_leaving(max: u32, left: u32) -> Memory {
+    let target = max - left;
+    let mut content = filler("A", target.saturating_sub(40));
+    let used = |c: &str| sent_tokens(&format!("{HEADER}- {c}\n"));
+    assert!(
+        used(&content) <= target,
+        "harness: the base is already too big"
+    );
+    let mut grow = [" ", "q"].iter().cycle();
+    while used(&content) < target {
+        content.push_str(grow.next().unwrap());
+    }
+    assert_eq!(used(&content), target, "harness: reached the exact size");
+    mem("a", &content, &[])
 }
 
 /// Recalls a fixed list, in this order, whatever the query.
@@ -192,7 +225,10 @@ fn recall_block(r: &Rig) -> String {
     String::new()
 }
 
-async fn run_with(strategies: Option<Arc<ResolvedStrategies>>, memories_in_store: Vec<Memory>) -> Run {
+async fn run_with(
+    strategies: Option<Arc<ResolvedStrategies>>,
+    memories_in_store: Vec<Memory>,
+) -> Run {
     let store = Arc::new(InMemoryStore::new());
     for m in memories_in_store {
         store.record(m).await.unwrap();
@@ -267,7 +303,8 @@ fn dropped_ids(r: &ContextReceipt) -> Vec<String> {
 // ---- K2 / K3: format, order, whole while it fits -----------------------------------------
 
 #[tokio::test]
-async fn test_k2_k3_memories_that_all_fit_should_be_sent_whole_in_rank_order_in_the_unchanged_format() {
+async fn test_k2_k3_memories_that_all_fit_should_be_sent_whole_in_rank_order_in_the_unchanged_format()
+ {
     let ms = vec![
         mem("a", "ALPHA small note", &[]),
         mem("b", "BRAVO small note", &["source:tool"]),
@@ -296,7 +333,11 @@ async fn test_k2_k3_the_block_should_never_exceed_max_tokens_and_fill_in_whole_m
         run.block.find(&line(&a)).unwrap() < run.block.find(&line(&b)).unwrap(),
         "rank order"
     );
-    assert!(estimate_text_tokens(&run.block) <= 900, "{}", estimate_text_tokens(&run.block));
+    assert!(
+        sent_tokens(&run.block) <= 900,
+        "{}",
+        sent_tokens(&run.block)
+    );
 }
 
 #[tokio::test]
@@ -306,17 +347,23 @@ async fn test_k2_a_default_agent_should_cap_a_builtin_recall_at_2000_tokens() {
         .map(|i| {
             mem(
                 &format!("m{i}"),
-                &format!("zorblax branch rebase notes {}", filler(&format!("M{i}"), 3000)),
+                &format!(
+                    "zorblax branch rebase notes {}",
+                    filler(&format!("M{i}"), 3000)
+                ),
                 &[],
             )
         })
         .collect();
     let run = run_with(None, memories).await;
 
-    let tokens = estimate_text_tokens(&run.block);
+    let tokens = sent_tokens(&run.block);
     assert!(run.block.starts_with(HEADER), "a block was sent");
     assert!(tokens <= 2000, "default cap is 2000, got {tokens}");
-    assert!(tokens >= 2000 - 16, "the first memory is cut to the space: {tokens}");
+    assert!(
+        tokens >= 2000 - 16,
+        "the first memory is cut to the space: {tokens}"
+    );
     assert!(run.block.contains(MARKER), "cut and marked");
 }
 
@@ -326,7 +373,10 @@ async fn test_k2_a_selection_value_should_cap_a_builtin_recall() {
         .map(|i| {
             mem(
                 &format!("m{i}"),
-                &format!("zorblax branch rebase notes {}", filler(&format!("M{i}"), 3000)),
+                &format!(
+                    "zorblax branch rebase notes {}",
+                    filler(&format!("M{i}"), 3000)
+                ),
                 &[],
             )
         })
@@ -334,14 +384,15 @@ async fn test_k2_a_selection_value_should_cap_a_builtin_recall() {
     let s = builtin_strategies("[memory]\nmax_tokens = 700\n");
     let run = run_with(Some(s), memories).await;
 
-    let tokens = estimate_text_tokens(&run.block);
-    assert!(tokens <= 700 && tokens >= 700 - 16, "{tokens}");
+    let tokens = sent_tokens(&run.block);
+    assert!((700 - 16..=700).contains(&tokens), "{tokens}");
 }
 
 // ---- K4: the first memory that does not fit ------------------------------------------------
 
 #[tokio::test]
-async fn test_k4_the_first_memory_that_does_not_fit_should_be_cut_to_the_space_left_and_the_rest_dropped() {
+async fn test_k4_the_first_memory_that_does_not_fit_should_be_cut_to_the_space_left_and_the_rest_dropped()
+ {
     let max = 1000;
     let a = mem("a", &filler("A", 200), &[]);
     let b = mem("b", &filler("B", 6000), &[]);
@@ -358,13 +409,21 @@ async fn test_k4_the_first_memory_that_does_not_fit_should_be_cut_to_the_space_l
         .and_then(|r| r.strip_suffix(&format!("{MARKER}\n")))
         .unwrap_or_else(|| panic!("the rest is one cut memory ending in the marker: {rest:?}"));
     assert!(!cut_line.is_empty());
-    assert!(b.content.starts_with(cut_line), "the cut text is a prefix of the content");
+    assert!(
+        b.content.starts_with(cut_line),
+        "the cut text is a prefix of the content"
+    );
     assert!(cut_line.len() < b.content.len(), "actually cut");
-    assert!(!run.block.contains("C-TINY") && !run.block.contains("D-TINY"), "later memories are left out");
+    assert!(
+        !run.block.contains("C-TINY") && !run.block.contains("D-TINY"),
+        "later memories are left out"
+    );
 
-    let tokens = estimate_text_tokens(&run.block);
-    assert!(tokens <= max, "fits: {tokens}");
-    assert!(tokens >= max - 16, "uses the space: {tokens}");
+    let tokens = sent_tokens(&run.block);
+    assert!(
+        (max - 16..=max).contains(&tokens),
+        "fits and uses the space: {tokens}"
+    );
 }
 
 #[tokio::test]
@@ -378,32 +437,30 @@ async fn test_k4_a_cut_should_be_on_a_char_boundary_for_multibyte_content() {
         .block
         .strip_prefix(&format!("{HEADER}- "))
         .and_then(|r| r.strip_suffix(&format!("{MARKER}\n")))
-        .unwrap_or_else(|| panic!("one cut memory: {:?}", run.block.chars().take(80).collect::<String>()));
+        .unwrap_or_else(|| {
+            panic!(
+                "one cut memory: {:?}",
+                run.block.chars().take(80).collect::<String>()
+            )
+        });
     assert!(big.starts_with(body));
-    let tokens = estimate_text_tokens(&run.block);
-    assert!(tokens <= 500 && tokens >= 500 - 16, "{tokens}");
+    let tokens = sent_tokens(&run.block);
+    assert!((500 - 16..=500).contains(&tokens), "{tokens}");
 }
 
 #[tokio::test]
 async fn test_k4_with_less_than_100_tokens_left_the_memory_should_be_left_out_not_cut() {
     let max = 500;
-    // Grow A until the block so far leaves fewer than 100 tokens (but A still fits whole).
-    let mut words = 1;
-    let a = loop {
-        let candidate = mem("a", &filler("A", words), &[]);
-        let so_far = estimate_text_tokens(&format!("{HEADER}{}", line(&candidate)));
-        if so_far > max - 90 {
-            break candidate;
-        }
-        words += 4;
-    };
-    let so_far = estimate_text_tokens(&format!("{HEADER}{}", line(&a)));
-    assert!(so_far <= max && max - so_far < 100, "harness: {so_far} used of {max}");
+    let a = memory_leaving(max, 50);
     let b = mem("b", &filler("B", 5000), &[]);
     let c = mem("c", "C-TINY", &[]);
     let run = ordered_run(vec![a.clone(), b, c], Some(max)).await;
 
-    assert_eq!(run.block, format!("{HEADER}{}", line(&a)), "A only: no cut B, no later C");
+    assert_eq!(
+        run.block,
+        format!("{HEADER}{}", line(&a)),
+        "A only: no cut B, no later C"
+    );
     assert!(!run.block.contains(MARKER));
     assert_eq!(dropped_ids(&run.receipt), ["b", "c"]);
 }
@@ -412,25 +469,29 @@ async fn test_k4_with_less_than_100_tokens_left_the_memory_should_be_left_out_no
 async fn test_k4_with_100_or_more_tokens_left_the_memory_should_be_cut() {
     let max = 600;
     let a = mem("a", &filler("A", 300), &[]);
-    let used = estimate_text_tokens(&format!("{HEADER}{}", line(&a)));
+    let used = sent_tokens(&format!("{HEADER}{}", line(&a)));
     assert!(max - used >= 100, "harness: {used} used");
     let b = mem("b", &filler("B", 5000), &[]);
     let run = ordered_run(vec![a, b], Some(max)).await;
 
     assert!(run.block.contains(MARKER), "cut with 100+ left");
-    let tokens = estimate_text_tokens(&run.block);
-    assert!(tokens <= max && tokens >= max - 16, "{tokens}");
+    let tokens = sent_tokens(&run.block);
+    assert!((max - 16..=max).contains(&tokens), "{tokens}");
 }
 
 #[tokio::test]
-async fn test_k4_a_memory_that_just_fits_whole_should_not_be_marked_cut_and_the_next_one_is_tried() {
+async fn test_k4_a_memory_that_just_fits_whole_should_not_be_marked_cut_and_the_next_one_is_tried()
+{
     let max = 1200;
     let a = mem("a", &filler("A", 200), &[]);
     let b = mem("b", &filler("B", 200), &[]);
     let c = mem("c", &filler("C", 200), &[]);
     let run = ordered_run(vec![a.clone(), b.clone(), c.clone()], Some(max)).await;
 
-    assert_eq!(run.block, format!("{HEADER}{}{}{}", line(&a), line(&b), line(&c)));
+    assert_eq!(
+        run.block,
+        format!("{HEADER}{}{}{}", line(&a), line(&b), line(&c))
+    );
     assert!(!run.block.contains(MARKER));
 }
 
@@ -446,10 +507,15 @@ async fn test_k5_the_best_memory_should_appear_cut_even_at_the_200_token_floor()
         .block
         .strip_prefix(&format!("{HEADER}- "))
         .and_then(|r| r.strip_suffix(&format!("{MARKER}\n")))
-        .unwrap_or_else(|| panic!("the best memory, cut: {:?}", run.block.chars().take(80).collect::<String>()));
+        .unwrap_or_else(|| {
+            panic!(
+                "the best memory, cut: {:?}",
+                run.block.chars().take(80).collect::<String>()
+            )
+        });
     assert!(b.content.starts_with(body) && body.len() > 100);
-    let tokens = estimate_text_tokens(&run.block);
-    assert!(tokens <= 200 && tokens >= 200 - 16, "{tokens}");
+    let tokens = sent_tokens(&run.block);
+    assert!((200 - 16..=200).contains(&tokens), "{tokens}");
     assert_eq!(recall_ids(&run.receipt), ["best"]);
 }
 
@@ -463,31 +529,36 @@ async fn test_k5_a_best_memory_that_fits_whole_should_be_whole() {
 // ---- K6: receipt and event list only what was sent -----------------------------------------
 
 #[tokio::test]
-async fn test_k6_receipt_and_event_should_list_the_kept_memories_cut_one_included_in_prompt_order() {
+async fn test_k6_receipt_and_event_should_list_the_kept_memories_cut_one_included_in_prompt_order()
+{
     let a = mem("a", &format!("ALPHA-NOTE {}", filler("A", 200)), &[]);
     let b = mem("b", &format!("BRAVO-NOTE {}", filler("B", 6000)), &[]);
     let c = mem("c", "CHARLIE-NOTE", &[]);
     let d = mem("d", "DELTA-NOTE", &[]);
     let run = ordered_run(vec![a, b, c, d], Some(1000)).await;
 
-    assert_eq!(recall_ids(&run.receipt), ["a", "b"], "sent: A whole and B cut, in prompt order");
+    assert_eq!(
+        recall_ids(&run.receipt),
+        ["a", "b"],
+        "sent: A whole and B cut, in prompt order"
+    );
     let snippets = recalled_snippets(&run.events);
     assert_eq!(snippets.len(), 2, "{snippets:?}");
-    assert!(snippets[0].starts_with("ALPHA-NOTE") && snippets[1].starts_with("BRAVO-NOTE"), "{snippets:?}");
-    assert_eq!(dropped_ids(&run.receipt), ["c", "d"], "left out, in rank order");
+    assert!(
+        snippets[0].starts_with("ALPHA-NOTE") && snippets[1].starts_with("BRAVO-NOTE"),
+        "{snippets:?}"
+    );
+    assert_eq!(
+        dropped_ids(&run.receipt),
+        ["c", "d"],
+        "left out, in rank order"
+    );
 }
 
 #[tokio::test]
 async fn test_k6_dropped_should_hold_a_memory_left_out_for_lack_of_space_as_a_memory_source() {
     let max = 500;
-    let mut words = 1;
-    let a = loop {
-        let candidate = mem("a", &filler("A", words), &[]);
-        if estimate_text_tokens(&format!("{HEADER}{}", line(&candidate))) > max - 90 {
-            break candidate;
-        }
-        words += 4;
-    };
+    let a = memory_leaving(max, 50);
     let run = ordered_run(vec![a, mem("b", &filler("B", 3000), &[])], Some(max)).await;
 
     assert_eq!(recall_ids(&run.receipt), ["a"]);
@@ -503,14 +574,19 @@ async fn test_k6_dropped_should_hold_a_memory_left_out_for_lack_of_space_as_a_me
 
 #[tokio::test]
 async fn test_k6_a_run_with_no_budget_pressure_should_drop_nothing() {
-    let run = ordered_run(vec![mem("a", "ALPHA", &[]), mem("b", "BRAVO", &[])], Some(2000)).await;
+    let run = ordered_run(
+        vec![mem("a", "ALPHA", &[]), mem("b", "BRAVO", &[])],
+        Some(2000),
+    )
+    .await;
     assert_eq!(recall_ids(&run.receipt), ["a", "b"]);
     assert!(run.receipt.dropped.is_empty());
     assert_eq!(recalled_snippets(&run.events), ["ALPHA", "BRAVO"]);
 }
 
 #[tokio::test]
-async fn test_k6_the_budget_should_keep_builtin_candidate_cuts_and_budget_drops_apart_without_overlap() {
+async fn test_k6_the_budget_should_keep_builtin_candidate_cuts_and_budget_drops_apart_without_overlap()
+ {
     // Built-in recall with an embedder: the existing "cut candidates" stay, and nothing is
     // both sent and dropped.
     let mut memories = Vec::new();
@@ -552,9 +628,16 @@ async fn test_k6_the_budget_should_keep_builtin_candidate_cuts_and_budget_drops_
     let sent = recall_ids(&rc);
     assert!(!sent.is_empty());
     let dropped = dropped_ids(&rc);
-    assert!(sent.iter().all(|id| !dropped.contains(id)), "{sent:?} vs {dropped:?}");
-    assert_eq!(sent.len() + dropped.len(), 4, "every candidate is sent or dropped: {sent:?} {dropped:?}");
-    assert!(estimate_text_tokens(&recall_block(&r)) <= 2000);
+    assert!(
+        sent.iter().all(|id| !dropped.contains(id)),
+        "{sent:?} vs {dropped:?}"
+    );
+    assert_eq!(
+        sent.len() + dropped.len(),
+        4,
+        "every candidate is sent or dropped: {sent:?} {dropped:?}"
+    );
+    assert!(sent_tokens(&recall_block(&r)) <= 2000);
 }
 
 // ---- K7: the untrusted label counts only memories sent ----------------------------------------
@@ -612,7 +695,10 @@ async fn test_k7_a_model_written_memory_that_was_left_out_should_not_make_the_co
 #[tokio::test]
 async fn test_k7_a_cut_model_written_memory_should_still_make_the_context_untrusted() {
     let model = mem("m", &filler("M", 6000), &["source:tool"]);
-    assert!(write_is_refused(vec![model], 400).await, "a cut memory was sent");
+    assert!(
+        write_is_refused(vec![model], 400).await,
+        "a cut memory was sent"
+    );
 }
 
 // ---- K8: registered recallers ----------------------------------------------------------------------
@@ -624,8 +710,8 @@ async fn test_k8_a_registered_recaller_should_be_capped_by_the_budget() {
         .collect();
     let run = ordered_run(ms, None).await; // default 2000
 
-    let tokens = estimate_text_tokens(&run.block);
-    assert!(tokens <= 2000 && tokens >= 2000 - 16, "{tokens}");
+    let tokens = sent_tokens(&run.block);
+    assert!((2000 - 16..=2000).contains(&tokens), "{tokens}");
     assert_eq!(recall_ids(&run.receipt), ["m0"]);
     assert_eq!(dropped_ids(&run.receipt), ["m1", "m2", "m3", "m4"]);
 }
@@ -633,7 +719,11 @@ async fn test_k8_a_registered_recaller_should_be_capped_by_the_budget() {
 // ---- K1: the receipt's recall params -----------------------------------------------------------------
 
 fn recall_params_hash(r: &ContextReceipt) -> (String, String) {
-    let b = r.blocks.iter().find(|b| b.slot == Slot::Recall).expect("a Recall block");
+    let b = r
+        .blocks
+        .iter()
+        .find(|b| b.slot == Slot::Recall)
+        .expect("a Recall block");
     (b.strategy.name.clone(), b.strategy.params_sha256.clone())
 }
 
@@ -665,7 +755,9 @@ async fn test_k1_the_default_selection_should_hash_the_same_params() {
 #[tokio::test]
 async fn test_k1_a_configured_max_tokens_should_change_the_params_hash() {
     let run = run_with(
-        Some(builtin_strategies("[memory]\nmax_tokens = 1500\ntop_k = 4\n")),
+        Some(builtin_strategies(
+            "[memory]\nmax_tokens = 1500\ntop_k = 4\n",
+        )),
         small_store_memories(),
     )
     .await;
@@ -717,3 +809,146 @@ async fn test_k1_semantic_fusion_should_add_rrf_k_and_semantic_fetch_after_max_t
 // Keeps the imports used when a section above changes.
 #[allow(dead_code)]
 fn _unused(_: Skill, _: SkillRegistry) {}
+
+// ---- Round 2: K12, K13, K14, T1 ----------------------------------------------------------------
+
+fn recall_block_tokens(r: &ContextReceipt) -> u32 {
+    r.blocks
+        .iter()
+        .find(|b| b.slot == Slot::Recall)
+        .expect("a Recall block")
+        .tokens
+}
+
+#[tokio::test]
+async fn test_k12_the_receipts_recall_tokens_should_stay_within_max_tokens_and_use_the_space_when_cut()
+ {
+    let max = 1000;
+    let a = mem("a", &filler("A", 200), &[]);
+    let b = mem("b", &filler("B", 6000), &[]);
+    let run = ordered_run(vec![a, b], Some(max)).await;
+
+    assert!(run.block.contains(MARKER), "harness: B was cut");
+    let tokens = recall_block_tokens(&run.receipt);
+    assert!(
+        (max - 16..=max).contains(&tokens),
+        "receipt tokens {tokens}"
+    );
+}
+
+#[tokio::test]
+async fn test_k12_the_receipts_recall_tokens_should_not_exceed_max_tokens_when_nothing_is_cut() {
+    let max = 900;
+    let ms = vec![
+        mem("a", &filler("A", 300), &[]),
+        mem("b", &filler("B", 300), &[]),
+    ];
+    let run = ordered_run(ms, Some(max)).await;
+
+    assert!(!run.block.contains(MARKER));
+    assert!(recall_block_tokens(&run.receipt) <= max);
+    assert!(sent_tokens(&run.block) <= max);
+}
+
+#[tokio::test]
+async fn test_k12_the_message_as_sent_should_be_within_max_tokens_at_the_floor() {
+    let run = ordered_run(vec![mem("best", &filler("BEST", 5000), &[])], Some(200)).await;
+    assert!((200 - 16..=200).contains(&sent_tokens(&run.block)));
+    assert!((200 - 16..=200).contains(&recall_block_tokens(&run.receipt)));
+}
+
+#[tokio::test]
+async fn test_t1_exactly_100_tokens_left_by_the_message_measure_should_cut() {
+    let max = 600;
+    let a = memory_leaving(max, 100);
+    let b = mem("b", &filler("B", 5000), &[]);
+    let run = ordered_run(vec![a.clone(), b, mem("c", "C-TINY", &[])], Some(max)).await;
+
+    assert!(
+        run.block.starts_with(&format!("{HEADER}{}", line(&a))),
+        "A whole first"
+    );
+    assert!(run.block.contains(MARKER), "100 left: B is cut");
+    assert!(!run.block.contains("C-TINY"));
+    assert!((max - 16..=max).contains(&sent_tokens(&run.block)));
+    assert_eq!(recall_ids(&run.receipt), ["a", "b"]);
+    assert_eq!(dropped_ids(&run.receipt), ["c"]);
+}
+
+#[tokio::test]
+async fn test_t1_exactly_99_tokens_left_by_the_message_measure_should_leave_the_memory_out() {
+    let max = 600;
+    let a = memory_leaving(max, 99);
+    let b = mem("b", &filler("B", 5000), &[]);
+    let run = ordered_run(vec![a.clone(), b, mem("c", "C-TINY", &[])], Some(max)).await;
+
+    assert_eq!(run.block, format!("{HEADER}{}", line(&a)), "A only");
+    assert_eq!(recall_ids(&run.receipt), ["a"]);
+    assert_eq!(dropped_ids(&run.receipt), ["b", "c"]);
+}
+
+#[tokio::test]
+async fn test_k13_when_nothing_fits_the_left_out_memories_should_still_be_in_dropped() {
+    // A programmatic selection below the config floor: even the best memory has < 100 left.
+    let memories = vec![mem("a", &filler("A", 500), &[]), mem("b", "B-TINY", &[])];
+    let mut reg = StrategyRegistry::with_builtins();
+    let ms = memories.clone();
+    reg.register_recaller(
+        "ordered",
+        Origin::Plugin("test".to_owned()),
+        Arc::new(move |_params, _deps| {
+            Ok(Arc::new(Ordered {
+                id: StrategyId {
+                    slot: Slot::Recall,
+                    name: "ordered".to_owned(),
+                    version: "1.0".to_owned(),
+                    params_sha256: sha256_hex(b"{}"),
+                },
+                memories: ms.clone(),
+            }) as Arc<dyn Recaller>)
+        }),
+    );
+    let mut sel = StrategySelection::from_sources(
+        None,
+        None,
+        &no_env,
+        &Flags {
+            no_inject: true,
+            ..Default::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    sel.recaller.value = "ordered".to_owned();
+    sel.memory_max_tokens.value = 10;
+    let strategies = Arc::new(
+        reg.build(&sel, &StrategyDeps::default())
+            .unwrap_or_else(|e| panic!("build failed: {e}")),
+    );
+    let run = run_with(Some(strategies), vec![]).await;
+
+    assert_eq!(run.block, "", "nothing is sent");
+    assert!(
+        !run.receipt.blocks.iter().any(|b| b.slot == Slot::Recall),
+        "no recall block"
+    );
+    assert_eq!(dropped_ids(&run.receipt), ["a", "b"]);
+}
+
+#[tokio::test]
+async fn test_k14_a_cut_model_written_memory_should_keep_its_label_on_its_line() {
+    let m = mem("m", &filler("M", 6000), &["source:tool"]);
+    let run = ordered_run(vec![m.clone()], Some(400)).await;
+
+    let prefix = run
+        .block
+        .strip_prefix(&format!("{HEADER}- (model-written) "))
+        .and_then(|r| r.strip_suffix(&format!("{MARKER}\n")))
+        .unwrap_or_else(|| {
+            panic!(
+                "exact line format: {:?}",
+                run.block.chars().take(80).collect::<String>()
+            )
+        });
+    assert!(!prefix.is_empty() && m.content.starts_with(prefix));
+    assert!((400 - 16..=400).contains(&sent_tokens(&run.block)));
+}
