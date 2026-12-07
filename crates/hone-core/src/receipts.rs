@@ -23,6 +23,8 @@ pub(crate) struct RecallInfo {
     pub duration_ms: u32,
     /// The recall limit and excluded kinds in effect.
     pub top_k: usize,
+    /// `[memory] max_tokens` in effect.
+    pub max_tokens: u32,
     pub exclude: Vec<String>,
     /// The id of a registered (non built-in) recaller, named as it is.
     pub custom: Option<StrategyId>,
@@ -168,6 +170,7 @@ pub(crate) fn build_receipt(
                 let mut params = serde_json::json!({
                     "exclude": info.recall.exclude,
                     "limit": info.recall.top_k,
+                    "max_tokens": info.recall.max_tokens,
                 });
                 let base = if info.recall.fts5 { "fts5" } else { "bm25" };
                 let name = if info.recall.semantic {

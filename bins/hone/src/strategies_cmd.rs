@@ -110,11 +110,13 @@ fn slots(sel: &StrategySelection) -> Vec<Slot> {
             name: json!(sel.recaller.value),
             params: json!({
                 "top_k": sel.top_k.value,
+                "max_tokens": sel.memory_max_tokens.value,
                 "exclude_kinds": sel.exclude_kinds.value,
             }),
             origin: sel.recaller.origin.label(),
             param_origins: origins(&[
                 ("top_k", sel.top_k.origin.label()),
+                ("max_tokens", sel.memory_max_tokens.origin.label()),
                 ("exclude_kinds", sel.exclude_kinds.origin.label()),
             ]),
         },

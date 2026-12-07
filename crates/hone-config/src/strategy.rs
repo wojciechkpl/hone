@@ -97,6 +97,8 @@ pub struct MemoryTable {
     /// `triggers` or `off`.
     pub writer: Option<String>,
     pub top_k: Option<usize>,
+    /// Token budget of the recalled-memory block (200–32,000, default 2,000).
+    pub max_tokens: Option<u32>,
     pub exclude_kinds: Option<Vec<String>>,
 }
 
@@ -119,6 +121,10 @@ pub const CHUNKER_NAMES: &[&str] = &["markdown", "fixed"];
 pub const RETRIEVAL_TOP_K_RANGE: std::ops::RangeInclusive<usize> = 1..=20;
 /// The accepted range of `[retrieval] max_tokens`.
 pub const RETRIEVAL_MAX_TOKENS_RANGE: std::ops::RangeInclusive<u32> = 100..=8000;
+/// The accepted range of `[memory] max_tokens`.
+pub const MEMORY_MAX_TOKENS_RANGE: std::ops::RangeInclusive<u32> = 200..=32000;
+/// The default `[memory] max_tokens`.
+pub const DEFAULT_MEMORY_MAX_TOKENS: u32 = 2000;
 /// The default `[retrieval] top_k`.
 pub const DEFAULT_RETRIEVAL_TOP_K: usize = 3;
 /// The default `[retrieval] max_tokens`.
@@ -251,6 +257,8 @@ pub struct StrategySelection {
     pub budget_cap: Chosen<Option<f32>>,
     pub recaller: Chosen<String>,
     pub top_k: Chosen<usize>,
+    /// `[memory] max_tokens`.
+    pub memory_max_tokens: Chosen<u32>,
     pub exclude_kinds: Chosen<Vec<String>>,
     pub writer: Chosen<String>,
     /// `[retrieval] top_k`.
@@ -381,6 +389,18 @@ fn validate(layer: &ConfigLayer, trusted: bool) -> Result<(), ConfigError> {
                     .to_owned(),
             ));
         }
+        if let Some(t) = m.max_tokens {
+            if !MEMORY_MAX_TOKENS_RANGE.contains(&t) {
+                return Err(invalid(
+                    path,
+                    format!(
+                        "memory.max_tokens = {t} must be between {} and {}",
+                        MEMORY_MAX_TOKENS_RANGE.start(),
+                        MEMORY_MAX_TOKENS_RANGE.end()
+                    ),
+                ));
+            }
+        }
         for kind in m.exclude_kinds.iter().flatten() {
             if !KIND_NAMES.contains(&kind.to_ascii_lowercase().as_str()) {
                 return Err(invalid(
@@ -494,6 +514,7 @@ impl StrategySelection {
             writer: Chosen::default_of("triggers".to_owned()),
             retrieval_top_k: Chosen::default_of(DEFAULT_RETRIEVAL_TOP_K),
             retrieval_max_tokens: Chosen::default_of(DEFAULT_RETRIEVAL_MAX_TOKENS),
+            memory_max_tokens: Chosen::default_of(DEFAULT_MEMORY_MAX_TOKENS),
             retrieval_chunker: Chosen::default_of("markdown".to_owned()),
             retrieval_fixed_lines: Chosen::default_of(DEFAULT_FIXED_LINES),
             retrieval_fixed_overlap: Chosen::default_of(DEFAULT_FIXED_OVERLAP),
@@ -635,6 +656,12 @@ impl StrategySelection {
             if let Some(k) = m.top_k {
                 self.top_k = Chosen {
                     value: k,
+                    origin: origin(),
+                };
+            }
+            if let Some(t) = m.max_tokens {
+                self.memory_max_tokens = Chosen {
+                    value: t,
                     origin: origin(),
                 };
             }
@@ -842,6 +869,18 @@ impl StrategySelection {
                 } else if k > self.top_k.value {
                     warnings.push(format!(
                         "memory.top_k = {k} is higher than the current limit; ignored (a project file can only lower it)"
+                    ));
+                }
+            }
+            if let Some(t) = m.max_tokens {
+                if t < self.memory_max_tokens.value {
+                    self.memory_max_tokens = Chosen {
+                        value: t,
+                        origin: origin(),
+                    };
+                } else if t > self.memory_max_tokens.value {
+                    warnings.push(format!(
+                        "memory.max_tokens = {t} is higher than the current limit; ignored (a project file can only lower it)"
                     ));
                 }
             }

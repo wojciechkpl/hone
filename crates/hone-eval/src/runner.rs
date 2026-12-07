@@ -717,7 +717,11 @@ fn strategy_ids(sel: &StrategySelection) -> Vec<Value> {
     out.push(id(
         "recaller",
         &sel.recaller.value,
-        json!({ "top_k": sel.top_k.value, "exclude_kinds": sel.exclude_kinds.value }),
+        json!({
+            "top_k": sel.top_k.value,
+            "exclude_kinds": sel.exclude_kinds.value,
+            "max_tokens": sel.memory_max_tokens.value,
+        }),
     ));
     out.push(id("writer", &sel.writer.value, json!({})));
     out

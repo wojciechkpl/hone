@@ -746,6 +746,10 @@ pub(crate) const SEMANTIC_RECALL_FETCH: usize = 20;
 const DEDUP_CANDIDATES: usize = 1000;
 /// The RRF constant `k` for fusing BM25 and semantic recall.
 pub(crate) const RECALL_RRF_K: usize = 60;
+/// Fewest tokens left in the recall budget for a cut memory to be worth adding.
+const MIN_CUT_TOKENS: u32 = 100;
+/// Ends a memory cut to fit `[memory] max_tokens`.
+const CUT_MARKER: &str = " [\u{2026} cut to fit memory.max_tokens]";
 
 /// How many context receipts an agent keeps (the newest).
 const MAX_KEPT_RECEIPTS: usize = 10_000;
@@ -1280,30 +1284,95 @@ impl Agent {
         if final_memories.is_empty() {
             return (String::new(), vec![], RecallInfo::default());
         }
-        if final_memories
+
+        // The cap: memories whole while the block fits; the first that does
+        // not is cut to the space left (when enough is left), then stop.
+        let max_tokens = strategies.memory_max_tokens;
+        let mut prompt = String::from("\n\n## Relevant context from memory:\n");
+        let mut sent: Vec<&hone_memory::Memory> = Vec::new();
+        let mut budget_dropped: Vec<String> = Vec::new();
+        let mut full = false;
+        for mem in &final_memories {
+            if full {
+                budget_dropped.push(mem.id.clone());
+                continue;
+            }
+            let label = if crate::memory_write::is_model_written(&mem.tags) {
+                "(model-written) "
+            } else {
+                ""
+            };
+            let head = format!("- {label}");
+            let whole = format!("{head}{}\n", mem.content);
+            if estimate_text_tokens(&format!("{prompt}{whole}")) <= max_tokens {
+                prompt.push_str(&whole);
+                sent.push(mem);
+                continue;
+            }
+            full = true;
+            let left = max_tokens.saturating_sub(estimate_text_tokens(&prompt));
+            if left < MIN_CUT_TOKENS {
+                budget_dropped.push(mem.id.clone());
+                continue;
+            }
+            // The longest prefix (on a char boundary) for which the block fits.
+            let bounds: Vec<usize> = mem
+                .content
+                .char_indices()
+                .map(|(i, _)| i)
+                .chain(std::iter::once(mem.content.len()))
+                .collect();
+            let build = |end: usize| format!("{prompt}{head}{}{CUT_MARKER}\n", &mem.content[..end]);
+            let (mut lo, mut hi) = (0, bounds.len() - 1);
+            while lo < hi {
+                let mid = (lo + hi).div_ceil(2);
+                if estimate_text_tokens(&build(bounds[mid])) <= max_tokens {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            if estimate_text_tokens(&build(bounds[lo])) <= max_tokens {
+                prompt = build(bounds[lo]);
+                sent.push(mem);
+            } else {
+                budget_dropped.push(mem.id.clone());
+            }
+        }
+        if sent.is_empty() {
+            return (String::new(), vec![], RecallInfo::default());
+        }
+        if sent
             .iter()
             .any(|m| crate::memory_write::is_model_written(&m.tags))
         {
             self.note_untrusted_label("recalled model-written memory");
         }
+        let mut dropped: Vec<String> = cut_ids
+            .into_iter()
+            .filter(|id| !final_memories.iter().any(|m| &m.id == id))
+            .collect();
+        for id in budget_dropped {
+            if !dropped.contains(&id) {
+                dropped.push(id);
+            }
+        }
         let info = RecallInfo {
-            ids: final_memories.iter().map(|m| m.id.clone()).collect(),
+            ids: sent.iter().map(|m| m.id.clone()).collect(),
             semantic,
             top_k,
+            max_tokens,
             exclude: exclude
                 .iter()
                 .map(|k| crate::strategy::kind_name(*k).to_owned())
                 .collect(),
             custom,
             fts5: strategies.recaller_kind == RecallerKind::Fts5 && !fts5_failed,
-            dropped: cut_ids
-                .into_iter()
-                .filter(|id| !final_memories.iter().any(|m| &m.id == id))
-                .collect(),
+            dropped,
             duration_ms: started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32,
         };
 
-        let entries: Vec<(String, String)> = final_memories
+        let entries: Vec<(String, String)> = sent
             .iter()
             .map(|m| {
                 (
@@ -1312,15 +1381,6 @@ impl Agent {
                 )
             })
             .collect();
-        let mut prompt = String::from("\n\n## Relevant context from memory:\n");
-        for mem in &final_memories {
-            let label = if crate::memory_write::is_model_written(&mem.tags) {
-                "(model-written) "
-            } else {
-                ""
-            };
-            prompt.push_str(&format!("- {label}{}\n", mem.content));
-        }
         (prompt, entries, info)
     }
 

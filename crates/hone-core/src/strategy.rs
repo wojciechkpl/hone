@@ -168,9 +168,13 @@ pub(crate) fn skeleton_params(max_tokens: u32, gap_threshold: f32) -> serde_json
 }
 
 /// The receipt parameters of the built-in recaller.
-pub(crate) fn recall_params(top_k: usize, exclude: &[MemoryKind]) -> serde_json::Value {
+pub(crate) fn recall_params(
+    top_k: usize,
+    max_tokens: u32,
+    exclude: &[MemoryKind],
+) -> serde_json::Value {
     let kinds: Vec<String> = exclude.iter().map(|k| kind_name(*k).to_owned()).collect();
-    serde_json::json!({ "exclude": kinds, "limit": top_k })
+    serde_json::json!({ "exclude": kinds, "limit": top_k, "max_tokens": max_tokens })
 }
 
 /// The lowercase name of a memory kind, as in config files.
@@ -553,9 +557,13 @@ impl StrategyRegistry {
             "bm25",
             Origin::Builtin,
             Arc::new(|params, _d| {
-                let (k, exclude) = recall_args(params);
+                let (k, max_tokens, exclude) = recall_args(params);
                 Ok(Arc::new(Bm25Recaller {
-                    id: id(Slot::Recall, "bm25", &recall_params(k, &exclude)),
+                    id: id(
+                        Slot::Recall,
+                        "bm25",
+                        &recall_params(k, max_tokens, &exclude),
+                    ),
                 }) as Arc<dyn Recaller>)
             }),
         );
@@ -563,15 +571,23 @@ impl StrategyRegistry {
             "fts5",
             Origin::Builtin,
             Arc::new(|params, deps| {
-                let (k, exclude) = recall_args(params);
+                let (k, max_tokens, exclude) = recall_args(params);
                 if deps.encrypted_memory {
                     // FTS5 cannot index ciphertext (the CLI warns about it).
                     return Ok(Arc::new(Bm25Recaller {
-                        id: id(Slot::Recall, "bm25", &recall_params(k, &exclude)),
+                        id: id(
+                            Slot::Recall,
+                            "bm25",
+                            &recall_params(k, max_tokens, &exclude),
+                        ),
                     }) as Arc<dyn Recaller>);
                 }
                 Ok(Arc::new(Fts5Recaller {
-                    id: id(Slot::Recall, "fts5", &recall_params(k, &exclude)),
+                    id: id(
+                        Slot::Recall,
+                        "fts5",
+                        &recall_params(k, max_tokens, &exclude),
+                    ),
                 }) as Arc<dyn Recaller>)
             }),
         );
@@ -740,6 +756,7 @@ impl StrategyRegistry {
 
         let recall_args = serde_json::json!({
             "top_k": sel.top_k.value,
+            "max_tokens": sel.memory_max_tokens.value,
             "exclude_kinds": sel.exclude_kinds.value,
         });
         let (recaller_origin, recaller_factory) =
@@ -786,6 +803,7 @@ impl StrategyRegistry {
             recaller,
             recaller_kind,
             top_k: sel.top_k.value,
+            memory_max_tokens: sel.memory_max_tokens.value,
             exclude_kinds,
             writer,
             writer_kind,
@@ -803,8 +821,12 @@ fn source_slot(name: &str) -> Slot {
     }
 }
 
-fn recall_args(params: &serde_json::Value) -> (usize, Vec<MemoryKind>) {
+fn recall_args(params: &serde_json::Value) -> (usize, u32, Vec<MemoryKind>) {
     let k = params["top_k"].as_u64().unwrap_or(5) as usize;
+    let max_tokens = params["max_tokens"]
+        .as_u64()
+        .and_then(|t| u32::try_from(t).ok())
+        .unwrap_or(hone_config::strategy::DEFAULT_MEMORY_MAX_TOKENS);
     let kinds = params["exclude_kinds"]
         .as_array()
         .map(|a| {
@@ -813,7 +835,7 @@ fn recall_args(params: &serde_json::Value) -> (usize, Vec<MemoryKind>) {
                 .collect()
         })
         .unwrap_or_else(|| vec![MemoryKind::Outcome]);
-    (k, kinds)
+    (k, max_tokens, kinds)
 }
 
 // ── Resolved strategies ───────────────────────────────────────────────────────
@@ -865,6 +887,8 @@ pub struct ResolvedStrategies {
     pub(crate) recaller: Arc<dyn Recaller>,
     pub(crate) recaller_kind: RecallerKind,
     pub(crate) top_k: usize,
+    /// `[memory] max_tokens`: the cap on the recalled-memory block.
+    pub(crate) memory_max_tokens: u32,
     pub(crate) exclude_kinds: Vec<MemoryKind>,
     pub(crate) writer: Arc<dyn MemoryWriter>,
     pub(crate) writer_kind: WriterKind,
@@ -919,10 +943,11 @@ impl ResolvedStrategies {
             budget_ratio: None,
             budget_cap: None,
             recaller: Arc::new(Bm25Recaller {
-                id: id(Slot::Recall, "bm25", &recall_params(5, &exclude)),
+                id: id(Slot::Recall, "bm25", &recall_params(5, 2000, &exclude)),
             }),
             recaller_kind: RecallerKind::Bm25,
             top_k: 5,
+            memory_max_tokens: 2000,
             exclude_kinds: exclude,
             writer: Arc::new(TriggersWriter {
                 id: id(Slot::MemoryWriter, "triggers", &serde_json::json!({})),
