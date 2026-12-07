@@ -51,7 +51,7 @@
 //! No field is added to `AgentConfig` (S8): the golden fixture of PR B still holds for an
 //! agent built without `with_strategies`, and for one built with the default selection.
 //! With built-ins, receipts carry the names and `params_sha256` values of PR B
-//! (recall `bm25` / `{"exclude":["outcome"],"limit":5}`; skeleton `skeleton:<name>` /
+//! (recall `bm25` / `{"exclude":["outcome"],"limit":5,"max_tokens":2000}`; skeleton `skeleton:<name>` /
 //! `{"gap_threshold":0.4,"max_tokens":2000}`).
 
 mod receipts_support;
@@ -590,7 +590,7 @@ async fn test_s6_builtin_receipts_should_carry_the_names_and_params_hashes_of_pr
     assert_eq!(recall.strategy.name, "bm25");
     assert_eq!(
         recall.strategy.params_sha256,
-        sha256_hex(br#"{"exclude":["outcome"],"limit":5}"#)
+        sha256_hex(br#"{"exclude":["outcome"],"limit":5,"max_tokens":2000}"#)
     );
     let inj = block(Slot::Injection);
     assert_eq!(inj.strategy.name, "skeleton:adaptive");
