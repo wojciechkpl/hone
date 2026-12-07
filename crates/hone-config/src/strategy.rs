@@ -389,17 +389,18 @@ fn validate(layer: &ConfigLayer, trusted: bool) -> Result<(), ConfigError> {
                     .to_owned(),
             ));
         }
-        if let Some(t) = m.max_tokens {
-            if !MEMORY_MAX_TOKENS_RANGE.contains(&t) {
-                return Err(invalid(
-                    path,
-                    format!(
-                        "memory.max_tokens = {t} must be between {} and {}",
-                        MEMORY_MAX_TOKENS_RANGE.start(),
-                        MEMORY_MAX_TOKENS_RANGE.end()
-                    ),
-                ));
-            }
+        if let Some(t) = m
+            .max_tokens
+            .filter(|t| !MEMORY_MAX_TOKENS_RANGE.contains(t))
+        {
+            return Err(invalid(
+                path,
+                format!(
+                    "memory.max_tokens = {t} must be between {} and {}",
+                    MEMORY_MAX_TOKENS_RANGE.start(),
+                    MEMORY_MAX_TOKENS_RANGE.end()
+                ),
+            ));
         }
         for kind in m.exclude_kinds.iter().flatten() {
             if !KIND_NAMES.contains(&kind.to_ascii_lowercase().as_str()) {

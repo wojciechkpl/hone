@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use hone_config::strategy::StrategySelection;
+use hone_config::strategy::{DEFAULT_MEMORY_MAX_TOKENS, StrategySelection};
 use hone_index::SqliteIndex;
 use hone_memory::{MemoryError, MemoryKind, MemoryQuery, MemoryStore, ScoredMemory};
 use hone_proto::{Message, ScoredSource, Slot, SourceRef, StrategyId, canonical_json_sha256};
@@ -826,7 +826,7 @@ fn recall_args(params: &serde_json::Value) -> (usize, u32, Vec<MemoryKind>) {
     let max_tokens = params["max_tokens"]
         .as_u64()
         .and_then(|t| u32::try_from(t).ok())
-        .unwrap_or(hone_config::strategy::DEFAULT_MEMORY_MAX_TOKENS);
+        .unwrap_or(DEFAULT_MEMORY_MAX_TOKENS);
     let kinds = params["exclude_kinds"]
         .as_array()
         .map(|a| {
@@ -943,11 +943,15 @@ impl ResolvedStrategies {
             budget_ratio: None,
             budget_cap: None,
             recaller: Arc::new(Bm25Recaller {
-                id: id(Slot::Recall, "bm25", &recall_params(5, 2000, &exclude)),
+                id: id(
+                    Slot::Recall,
+                    "bm25",
+                    &recall_params(5, DEFAULT_MEMORY_MAX_TOKENS, &exclude),
+                ),
             }),
             recaller_kind: RecallerKind::Bm25,
             top_k: 5,
-            memory_max_tokens: 2000,
+            memory_max_tokens: DEFAULT_MEMORY_MAX_TOKENS,
             exclude_kinds: exclude,
             writer: Arc::new(TriggersWriter {
                 id: id(Slot::MemoryWriter, "triggers", &serde_json::json!({})),
