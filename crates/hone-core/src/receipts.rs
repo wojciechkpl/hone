@@ -18,7 +18,8 @@ pub(crate) struct RecallInfo {
     pub ids: Vec<String>,
     /// An embedder ran, so the result is a BM25 + semantic fusion.
     pub semantic: bool,
-    /// Candidates that were fetched and then cut.
+    /// Memories not sent: candidates beyond `top_k`, and recalled memories left out
+    /// by the `[memory] max_tokens` budget.
     pub dropped: Vec<String>,
     pub duration_ms: u32,
     /// The recall limit and excluded kinds in effect.
