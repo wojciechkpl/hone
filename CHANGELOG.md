@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Fixed: recalled memories can't fill the prompt
+
+- **Before:** each turn, recall added up to five memories (`[memory] top_k`) to the system prompt whole, with no size limit. Saved question-and-answer conversations are often thousands of tokens each, so five of them could take most of a small local model's context, and Ollama then refused the prompt ("the prompt is longer than the context length").
+- **Now:** `[memory] max_tokens` caps the recalled-memory block: default 2,000, accepted range 200–32,000; a project file can only lower it. Memories go in whole, best first, while they fit. The first one that doesn't fit is cut to the space left and ends with `[… cut to fit memory.max_tokens]`, if at least 100 tokens are left; the rest are left out. The context receipt lists left-out memories under `dropped`, and `hone strategies` shows the value and what set it. It applies to every recaller, registered ones included.
+- **Receipts:** the built-in recall strategy's params now include `max_tokens`, so its `params_sha256` differs from earlier receipts. `hone-eval` recaller ids change the same way.
+
 ### Fixed: Claude Haiku 5.5's long-prompt price
 
 - **Before:** Hone priced every Claude Haiku 5.5 request at the rates for prompts up to 100,000 tokens, so a longer prompt (five times the price) was under-counted in session cost, `[budget] session_limit_usd` and `honed` spend.

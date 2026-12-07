@@ -276,6 +276,7 @@ written. Without them Hone behaves as before. `hone strategies` shows what is ac
 | `[context.graduated] phase` | `false` | Compact older tool results when the task moves from reading to editing or testing | can only set `false` |
 | `[memory] recaller` | `"bm25"` | `bm25` or `none` (no recall) | can only set `none` |
 | `[memory] top_k` | `5` | Memories recalled per turn, at least 1 (use `recaller = "none"` to turn recall off) | can only lower it |
+| `[memory] max_tokens` | `2000` | Token budget of the recalled-memory block, 200–32,000. Memories go in whole, best first, while they fit. The first one that doesn't fit is cut to the space left and ends with `[… cut to fit memory.max_tokens]`, if at least 100 tokens are left; the rest are left out. The context receipt lists left-out memories under `dropped` | can only lower it |
 | `[memory] exclude_kinds` | `["outcome"]` | Memory kinds never recalled: `conversation`, `user`, `feedback`, `project`, `reference`, `outcome` | can only add kinds |
 | `[memory] writer` | `"triggers"` | `triggers` (trigger phrases), `tool` (the model's `memory_write`, see [Memory writers](#memory-writers)), `triggers+tool` or `off`. `off` stops every memory write, outcome logs included | can only set `off` |
 
