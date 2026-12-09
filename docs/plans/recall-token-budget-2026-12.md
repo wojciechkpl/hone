@@ -154,3 +154,32 @@ The review approved round 1 with no blocking defect. These points close its find
 
 **Docs:** a registered recaller's receipt keeps its own strategy id, so the cap shows there
 only through `tokens` and `dropped`; `hone strategies` and `hone-eval` ids show the value.
+
+## Round 3: faster cut search (2026-12-08)
+
+Asked for after the draft PR: the follow-up the second review measured ("fix (b)").
+`longest_prefix_that_fits` stops bisecting over prefixes, which re-encodes up to ~48 KB
+about 15 times for a long run without spaces.
+
+```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}, "flowchart": {"nodeSpacing": 25, "rankSpacing": 30, "padding": 8}, "sequence": {"actorMargin": 30, "messageMargin": 25, "boxMargin": 6}, "gantt": {"barHeight": 16, "barGap": 3}}}%%
+flowchart TD
+    W[Encode the window of content once<br/>grow it until it holds more than fits] --> T[Walk token byte lengths to<br/>left minus cost of head + marker]
+    T --> B[Snap to a char boundary]
+    B --> V{Line fits?}
+    V -- yes --> D[Use that prefix]
+    V -- no --> S[Step back one token] --> B
+```
+
+- A `pub(crate)` helper in `context.rs` gives the byte end of each token of one encode
+  (the tokenizer is private there).
+- **K4 wording:** "the longest prefix that fits" becomes "a prefix that fits, ending on a
+  token of the content's own encoding": it can be up to about one token shorter than the
+  longest. Every tested K4 bound stays: message tokens in `max - 16 ..= max` when cut, a
+  prefix of the content on a char boundary, the marker, the 100/99 threshold.
+- **Order:** guard tests first (`test-architect`): cuts of long runs without spaces
+  (letters, `=`, CJK, emoji with joiners), passing on the current code. Then the change
+  (`rust-expert`, tests untouched), then review with re-timing (`code-reviewer`).
+- **Expected**, from the review's prototype (five 60,000-character memories, release):
+  letters at 32,000 from 8.1 to 4.6 s, normal text at 2,000 from 10 to 3 ms, encodes per
+  cut from about 17 to 6–9.
