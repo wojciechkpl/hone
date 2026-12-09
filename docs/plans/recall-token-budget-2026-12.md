@@ -174,8 +174,9 @@ flowchart TD
 - A `pub(crate)` helper in `context.rs` gives the byte end of each token of one encode
   (the tokenizer is private there).
 - **K4 wording:** "the longest prefix that fits" becomes "a prefix that fits, ending on a
-  token of the content's own encoding": it can be up to about one token shorter than the
-  longest. Every tested K4 bound stays: message tokens in `max - 16 ..= max` when cut, a
+  token of the content's own encoding": it can be a few tokens shorter than the longest,
+  at most the tokens of the char it stops before plus one for the join. Every tested K4
+  bound stays: message tokens in `max - 16 ..= max` when cut, a
   prefix of the content on a char boundary, the marker, the 100/99 threshold.
 - **Order:** guard tests first (`test-architect`): cuts of long runs without spaces
   (letters, `=`, CJK, emoji with joiners), passing on the current code. Then the change
@@ -183,3 +184,11 @@ flowchart TD
 - **Expected**, from the review's prototype (five 60,000-character memories, release):
   letters at 32,000 from 8.1 to 4.6 s, normal text at 2,000 from 10 to 3 ms, encodes per
   cut from about 17 to 6–9.
+
+**Result (review 3: APPROVE, 2026-12-08).** Same five memories, release, before → after:
+normal text 12 → 3 ms at 2,000 and 25 → 21 ms at 32,000; letters without spaces 279 →
+114 ms and 7.9 → 4.5 s; CJK 88 → 62 ms and 2.0 → 1.8 s; `====` unchanged (3.1 s and
+7.2 s: those memories fit whole and must be counted). Fuzz of 7,000+ cuts and full fits:
+none over the limit, off a char boundary or under `max - 16`; shortfall against the
+longest prefix 0.84 tokens on average, at most 4 (5 before a char of several tokens),
+at most 96 characters (in runs where one token covers dozens of `=`).
