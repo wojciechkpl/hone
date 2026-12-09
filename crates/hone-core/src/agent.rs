@@ -1282,8 +1282,8 @@ impl Agent {
             return (String::new(), vec![], RecallInfo::default());
         }
 
-        // Candidates fetched and then cut, for the context receipt.
-        let mut cut_ids: Vec<String> = Vec::new();
+        // Candidates fetched but ranked past `top_k`, for the context receipt.
+        let mut past_top_k_ids: Vec<String> = Vec::new();
         let mut semantic = false;
         let mut custom: Option<hone_proto::StrategyId> = None;
 
@@ -1371,7 +1371,7 @@ impl Agent {
             semantic = embedder_ran;
             let mut semantic_memories = semantic_memories;
             if semantic_memories.len() > top_k {
-                cut_ids.extend(semantic_memories.split_off(top_k).into_iter().map(|m| m.id));
+                past_top_k_ids.extend(semantic_memories.split_off(top_k).into_iter().map(|m| m.id));
             }
 
             // Fuse via RRF when both signals are present; otherwise use whichever is non-empty
@@ -1380,7 +1380,7 @@ impl Agent {
                 let semantic_ids: Vec<String> =
                     semantic_memories.iter().map(|m| m.id.clone()).collect();
                 let fused_ids = hone_memory::rrf_fuse(&[bm25_ids, semantic_ids], RECALL_RRF_K);
-                cut_ids.extend(fused_ids.iter().skip(top_k).cloned());
+                past_top_k_ids.extend(fused_ids.iter().skip(top_k).cloned());
                 let mut by_id: std::collections::HashMap<String, hone_memory::Memory> =
                     std::collections::HashMap::new();
                 for m in bm25_memories
@@ -1425,7 +1425,7 @@ impl Agent {
         {
             self.note_untrusted_label("recalled model-written memory");
         }
-        let mut dropped: Vec<String> = cut_ids
+        let mut dropped: Vec<String> = past_top_k_ids
             .into_iter()
             .filter(|id| !final_memories.iter().any(|m| &m.id == id))
             .collect();
