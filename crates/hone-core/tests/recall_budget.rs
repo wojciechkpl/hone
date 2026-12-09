@@ -952,3 +952,97 @@ async fn test_k14_a_cut_model_written_memory_should_keep_its_label_on_its_line()
     assert!(!prefix.is_empty() && m.content.starts_with(prefix));
     assert!((400 - 16..=400).contains(&sent_tokens(&run.block)));
 }
+
+// ---- Round 3: guard tests for cuts of long runs without spaces ---------------------------------
+//
+// Numbered words (the other cut tests) hide how a prefix's tokens differ from the whole run's
+// tokens when there are no spaces, and how tokens can split a multi-byte char. Each test cuts
+// one memory of one content kind at two budgets. These pass on the bisecting search; they are
+// a guard for a refactor of it.
+
+/// Cut one memory of `content` at `max` and check the line, the prefix and both token bounds.
+async fn assert_clean_cut(kind: &str, content: &str, max: u32) {
+    assert!(
+        estimate_text_tokens(content) > max + 100,
+        "harness ({kind}, {max}): the content must need a cut"
+    );
+    let run = ordered_run(vec![mem("m", content, &[])], Some(max)).await;
+
+    let prefix = run
+        .block
+        .strip_prefix(&format!("{HEADER}- "))
+        .and_then(|r| r.strip_suffix(&format!("{MARKER}\n")))
+        .unwrap_or_else(|| {
+            panic!(
+                "{kind} ({max}): one cut line ending in the marker: {:?}",
+                run.block.chars().take(60).collect::<String>()
+            )
+        });
+    assert!(!prefix.is_empty(), "{kind} ({max}): empty cut text");
+    assert!(
+        content.starts_with(prefix) && prefix.len() < content.len(),
+        "{kind} ({max}): the cut text is a strict prefix of the content"
+    );
+    let tokens = sent_tokens(&run.block);
+    assert!(
+        (max - 16..=max).contains(&tokens),
+        "{kind} ({max}): sent tokens {tokens}"
+    );
+    let receipt = recall_block_tokens(&run.receipt);
+    assert!(
+        (max - 16..=max).contains(&receipt),
+        "{kind} ({max}): receipt tokens {receipt}"
+    );
+    assert_eq!(recall_ids(&run.receipt), ["m"], "{kind} ({max})");
+}
+
+#[tokio::test]
+async fn test_round3_a_long_run_of_ascii_letters_without_spaces_should_cut_cleanly() {
+    for max in [200, 2000] {
+        let content = "abcdefghij".repeat(max as usize * 3);
+        assert_clean_cut("letters", &content, max).await;
+    }
+}
+
+#[tokio::test]
+// A run of `=` is the slowest case (about 64 chars per token, quadratic in one run), so its
+// second budget is 400, not 2000, to keep this file fast in debug builds.
+async fn test_round3_a_long_run_of_equals_signs_should_cut_cleanly() {
+    for max in [200, 400] {
+        let content = "=".repeat((max as usize + 150) * 66);
+        assert_clean_cut("equals", &content, max).await;
+    }
+}
+
+#[tokio::test]
+async fn test_round3_cjk_text_without_spaces_should_cut_on_a_char_boundary() {
+    for max in [200, 2000] {
+        let content = "\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{6587}\u{7ae0}".repeat(max as usize);
+        assert_clean_cut("cjk", &content, max).await;
+    }
+}
+
+#[tokio::test]
+async fn test_round3_emoji_joined_by_zero_width_joiners_should_cut_on_a_char_boundary() {
+    for max in [200, 2000] {
+        let content =
+            "\u{1f469}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}".repeat(max as usize / 2);
+        assert_clean_cut("emoji-zwj", &content, max).await;
+    }
+}
+
+#[tokio::test]
+async fn test_round3_mixed_content_much_longer_than_the_budget_should_cut_cleanly() {
+    for max in [200, 2000] {
+        // Far more than max * 8 bytes: words, a long unbroken run, CJK and emoji.
+        let unit = format!(
+            "Notes on the rebase {} {} {} \u{1f680} end. ",
+            "x".repeat(600),
+            "\u{8a9e}".repeat(150),
+            "ab12=".repeat(120)
+        );
+        let content = unit.repeat(max as usize * 8 * 4 / unit.len() + 1);
+        assert!(content.len() > max as usize * 8 * 3, "harness: long enough");
+        assert_clean_cut("mixed", &content, max).await;
+    }
+}
