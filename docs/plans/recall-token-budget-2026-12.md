@@ -20,7 +20,7 @@ A new key, `[memory] max_tokens`, mirroring `[retrieval] max_tokens` and
 | | |
 |---|---|
 | Default | `2000` |
-| Range | 100–32,000; outside it is a config error naming the file and key (exit 2) |
+| Range | 200–32,000; outside it is a config error naming the file and key (exit 2) |
 | Project file | can only lower it; a higher value is ignored with a warning |
 | Counted | the whole recall block as sent (heading, labels, line breaks), with `estimate_text_tokens` |
 | Applies to | every recaller (`bm25`, `fts5`, semantic fusion, registered ones): the cut happens in the agent after recall |
