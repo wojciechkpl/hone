@@ -17,7 +17,7 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
-use crate::context::{ContextManager, estimate_text_tokens};
+use crate::context::{ContextManager, estimate_text_tokens, token_end_offsets};
 use crate::context_injector::{ContextInjector, SkeletonStrategy};
 use crate::cost::CostAccumulator;
 use crate::egress_log::{EgressEntry, EgressLog, SpanKind, TraceContext, now_rfc3339, preview};
@@ -771,10 +771,10 @@ fn added_tokens(text: &str) -> u32 {
 
 /// Builds the recall block from `items` (label, content), best first, so that the
 /// message carrying it stays within `max_tokens`. Memories go in whole while they
-/// fit. The first that does not is shortened to the longest prefix that fits, plus
-/// `CUT_MARKER`, when at least `MIN_CUT_TOKENS` are left; otherwise it is left out.
-/// Everything after it is left out. Returns the block (empty when nothing fits) and
-/// how many of `items`, from the start, it holds.
+/// fit. The first that does not is shortened to a prefix that fits (see
+/// `prefix_that_fits`), plus `CUT_MARKER`, when at least `MIN_CUT_TOKENS` are left;
+/// otherwise it is left out. Everything after it is left out. Returns the block
+/// (empty when nothing fits) and how many of `items`, from the start, it holds.
 ///
 /// Lines start after a line break and the tokenizer never joins a token across one,
 /// so the cost of the message is the cost of its parts added up. Each line is encoded
@@ -816,7 +816,7 @@ fn fit_by_parts(items: &[(&str, &str)], budget: u32) -> (String, usize) {
         }
         let left = budget.saturating_sub(used);
         if left >= MIN_CUT_TOKENS {
-            let prefix = longest_prefix_that_fits(&head, content, left);
+            let prefix = prefix_that_fits(&head, content, left);
             block = format!("{block}{head}{prefix}{CUT_MARKER}\n");
             sent += 1;
         }
@@ -837,32 +837,33 @@ fn char_boundary_at_or_below(text: &str, at: usize) -> usize {
     end
 }
 
-/// The longest prefix of `content` for which `head` + prefix + `CUT_MARKER` + a line
-/// break adds at most `left` tokens. Searches in a window sized from `left`, so a huge
-/// memory is not encoded whole.
-fn longest_prefix_that_fits<'a>(head: &str, content: &'a str, left: u32) -> &'a str {
+/// A prefix of `content` for which `head` + prefix + `CUT_MARKER` + a line break adds
+/// at most `left` tokens. It ends on a token of the content's own encoding, snapped to
+/// a char boundary, so it can be a few tokens shorter than the longest that fits: at
+/// most the tokens of the char it stops before, plus one for the join. The content is
+/// encoded once per window, and the window grows by doubling until it holds more tokens
+/// than fit (or is all of the content), so a huge memory is not encoded whole.
+fn prefix_that_fits<'a>(head: &str, content: &'a str, left: u32) -> &'a str {
     let line_tokens =
         |end: usize| added_tokens(&format!("{head}{}{CUT_MARKER}\n", &content[..end]));
-    // Grow the window until it holds more than fits (or is all of the content).
+    let want = left.saturating_sub(added_tokens(&format!("{head}{CUT_MARKER}\n"))) as usize;
     let mut window = char_boundary_at_or_below(content, left as usize * 6);
-    while window < content.len() && line_tokens(window) <= left {
+    loop {
+        let ends = token_end_offsets(&content[..window]);
+        if ends.len() > want || window == content.len() {
+            let end_of = |n: usize| match n {
+                0 => 0,
+                n => char_boundary_at_or_below(content, ends[n - 1]),
+            };
+            let mut n = want.min(ends.len());
+            // Tokens can join differently next to the marker: step back until it fits.
+            while end_of(n) > 0 && line_tokens(end_of(n)) > left {
+                n -= 1;
+            }
+            return &content[..end_of(n)];
+        }
         window = char_boundary_at_or_below(content, window.saturating_mul(2));
     }
-    let bounds: Vec<usize> = content[..window]
-        .char_indices()
-        .map(|(i, _)| i)
-        .chain(std::iter::once(window))
-        .collect();
-    let (mut lo, mut hi) = (0, bounds.len() - 1);
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        if line_tokens(bounds[mid]) <= left {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    &content[..bounds[lo]]
 }
 
 /// How many context receipts an agent keeps (the newest).
