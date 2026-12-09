@@ -18,6 +18,9 @@
 //!   context is a tool error).
 //! - K8: the budget applies to a registered (custom) recaller too. Most tests here use one
 //!   because it returns memories in an order the test controls.
+//! - T3 (review finding): the cap also holds through a real `SqliteStore` with the built-in
+//!   `fts5` recaller, with its `bm25` fallback for an encrypted store, and through
+//!   `Agent::run_turn_content`.
 //!
 //! Assumption: the recall block is the part of a system message that starts at
 //! `"\n\n## Relevant context from memory:\n"` and runs to the end of that message or to the
@@ -1045,4 +1048,157 @@ async fn test_round3_mixed_content_much_longer_than_the_budget_should_cut_cleanl
         assert!(content.len() > max as usize * 8 * 3, "harness: long enough");
         assert_clean_cut("mixed", &content, max).await;
     }
+}
+
+// ---- T3: fts5, its bm25 fallback and run_turn_content, on a real SqliteStore ---------------------
+
+const T3_MAX: u32 = 300;
+
+fn sqlite_strategies(toml: &str, deps: StrategyDeps) -> Arc<ResolvedStrategies> {
+    let u = user_layer(toml);
+    let sel = StrategySelection::from_sources(
+        Some(&u),
+        None,
+        &no_env,
+        &Flags {
+            no_inject: true,
+            ..Default::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    Arc::new(
+        StrategyRegistry::with_builtins()
+            .build(&sel, &deps)
+            .unwrap_or_else(|e| panic!("build failed: {e}")),
+    )
+}
+
+/// Four memories that all match the prompt, each far bigger than the budget.
+async fn big_sqlite_store() -> Arc<hone_memory::SqliteStore> {
+    let store = Arc::new(hone_memory::SqliteStore::in_memory().await.unwrap());
+    for i in 0..4 {
+        let content = format!(
+            "rebasing the zorblax branch before merging, note {i} {}",
+            filler(&format!("S{i}"), 1500)
+        );
+        store
+            .record(mem(&format!("s{i}"), &content, &[]))
+            .await
+            .unwrap();
+    }
+    store
+}
+
+/// One turn over the SQLite store; `via_content` runs it through `run_turn_content`.
+async fn sqlite_run(strategies: Arc<ResolvedStrategies>, via_content: bool) -> Run {
+    let store = big_sqlite_store().await;
+    let mut r = rig(
+        vec![],
+        Opts {
+            memory: Some(store),
+            ..Default::default()
+        },
+    );
+    r.agent = std::mem::replace(
+        &mut r.agent,
+        Agent::new(config(r.provider.clone(), Opts::default())),
+    )
+    .with_strategies(strategies);
+    let prompt = "rebasing the zorblax branch";
+    let events = if via_content {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<AgentEvent>(1024);
+        r.agent
+            .run_turn_content(hone_proto::Content::Text(prompt.to_owned()), tx)
+            .await
+            .expect("turn failed");
+        let mut events = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            events.push(e);
+        }
+        events
+    } else {
+        r.turn(prompt).await
+    };
+    let receipt = receipts(&events).remove(0);
+    Run {
+        block: recall_block(&r),
+        events,
+        receipt,
+    }
+}
+
+fn assert_t3_cut(run: &Run, strategy: &str) {
+    assert!(run.block.starts_with(HEADER), "a block was sent");
+    assert!(
+        run.block.ends_with(&format!("{MARKER}\n")),
+        "the cut memory ends with the marker"
+    );
+    let tokens = sent_tokens(&run.block);
+    assert!(
+        (T3_MAX - 16..=T3_MAX).contains(&tokens),
+        "message tokens {tokens}"
+    );
+    assert!((T3_MAX - 16..=T3_MAX).contains(&recall_block_tokens(&run.receipt)));
+
+    let sent = recall_ids(&run.receipt);
+    assert_eq!(sent.len(), 1, "only the cut best memory fits: {sent:?}");
+    let mut left_out = dropped_ids(&run.receipt);
+    left_out.sort();
+    let mut expected: Vec<String> = (0..4)
+        .map(|i| format!("s{i}"))
+        .filter(|id| *id != sent[0])
+        .collect();
+    expected.sort();
+    assert_eq!(
+        left_out, expected,
+        "the other three are dropped as memory sources"
+    );
+
+    let b = run
+        .receipt
+        .blocks
+        .iter()
+        .find(|b| b.slot == Slot::Recall)
+        .unwrap();
+    assert_eq!(b.strategy.name, strategy);
+    assert_eq!(
+        b.strategy.params_sha256,
+        sha256_hex(br#"{"exclude":["outcome"],"limit":5,"max_tokens":300}"#)
+    );
+}
+
+#[tokio::test]
+async fn test_t3_the_fts5_recaller_should_be_capped_by_the_budget() {
+    let s = sqlite_strategies(
+        "[memory]\nrecaller = \"fts5\"\nmax_tokens = 300\n",
+        StrategyDeps::default(),
+    );
+    assert_t3_cut(&sqlite_run(s, false).await, "fts5");
+}
+
+#[tokio::test]
+async fn test_t3_the_bm25_fallback_for_an_encrypted_store_should_be_capped_by_the_budget() {
+    let s = sqlite_strategies(
+        "[memory]\nrecaller = \"fts5\"\nmax_tokens = 300\n",
+        StrategyDeps {
+            encrypted_memory: true,
+            ..Default::default()
+        },
+    );
+    assert_t3_cut(&sqlite_run(s, false).await, "bm25");
+}
+
+#[tokio::test]
+async fn test_t3_run_turn_content_should_apply_the_budget() {
+    let s = sqlite_strategies("[memory]\nmax_tokens = 300\n", StrategyDeps::default());
+    assert_t3_cut(&sqlite_run(s, true).await, "bm25");
+}
+
+#[tokio::test]
+async fn test_t3_run_turn_content_should_apply_the_budget_with_fts5() {
+    let s = sqlite_strategies(
+        "[memory]\nrecaller = \"fts5\"\nmax_tokens = 300\n",
+        StrategyDeps::default(),
+    );
+    assert_t3_cut(&sqlite_run(s, true).await, "fts5");
 }
