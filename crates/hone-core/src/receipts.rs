@@ -143,6 +143,10 @@ pub(crate) fn build_receipt(
             .map_or(0, |m| estimate_text_tokens(&m.content.as_text()))
     };
 
+    // The system-prompt block identifies its text: the SHA-256 of the request's first
+    // message, the base prompt only (recall, skills and gathered sources are later system
+    // messages with their own blocks). `null` when the first message is not a system
+    // message. An empty prompt hashes "", even where an adapter then sends no system block.
     let system_text_sha256 = messages
         .first()
         .filter(|m| m.role == Role::System)
@@ -327,6 +331,7 @@ pub(crate) fn build_receipt(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
 
