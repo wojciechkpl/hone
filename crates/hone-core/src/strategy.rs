@@ -614,7 +614,7 @@ impl StrategyRegistry {
             Origin::Builtin,
             Arc::new(|_p, _d| {
                 Ok(Arc::new(ToolWriter {
-                    id: id(Slot::Recall, "tool", &serde_json::json!({})),
+                    id: id(Slot::MemoryWriter, "tool", &serde_json::json!({})),
                 }) as Arc<dyn MemoryWriter>)
             }),
         );
@@ -623,7 +623,7 @@ impl StrategyRegistry {
             Origin::Builtin,
             Arc::new(|_p, _d| {
                 Ok(Arc::new(TriggersWriter {
-                    id: id(Slot::Recall, "triggers+tool", &serde_json::json!({})),
+                    id: id(Slot::MemoryWriter, "triggers+tool", &serde_json::json!({})),
                 }) as Arc<dyn MemoryWriter>)
             }),
         );

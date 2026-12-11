@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Changed: context receipts name the system prompt and the memory writer correctly
+
+- **System prompt.** In each context receipt, the `system_prompt` block's params are now `{"text_sha256": "<SHA-256 of the system prompt>"}`; before, they were `{}`.
+  - The hash covers the base system prompt only, the first message of the request. Recalled memories, skills and other gathered context are separate blocks and are not included.
+  - So two receipts with the same `params_sha256` used the same system prompt.
+  - Receipts from earlier versions all carry the hash of `{}`, so this block's `params_sha256` differs from earlier receipts.
+- **Memory writer.** The `tool` and `triggers+tool` memory writers now report the `memory_writer` slot in their strategy id; before, they reported `recall`. Nothing Hone prints or records today shows a writer's id, so no output changes.
+
 ### Fixed: recalled memories can't fill the prompt
 
 - **Before:** each turn, recall added up to five memories (`[memory] top_k`) to the system prompt whole, with no size limit. Saved question-and-answer conversations are often thousands of tokens each, so five of them could take most of a small local model's context, and Ollama then refused the prompt ("the prompt is longer than the context length").
