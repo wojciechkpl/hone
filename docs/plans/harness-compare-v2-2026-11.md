@@ -2355,16 +2355,20 @@ Found in campaign 1 suite C on 2026-12-11, after the `bench-prereg-c1` tag.
   `DEVIATIONS.md`, because nothing is changed for campaign 1. This round is for later
   campaigns.
 
-- **K189 The capture handles a missing repository or a missing base.**
-  - Before diffing, the capture checks that the workdir is still a git work tree and that
-    `<base>` names a commit there.
-  - If the workdir is not a work tree, the capture returns an empty patch, and the runner
-    sets `result["patch_note"] = "no repository"`.
-  - If `<base>` does not resolve to a commit, the capture returns an empty patch, and the
+- **K189 The capture handles a missing repository or a missing base.** These are the only
+  two cases that may give an empty patch without an error. Both are recognised positively,
+  from git's own answer:
+  - **No repository:** `git rev-parse --git-dir` fails and its message says "not a git
+    repository". The capture returns an empty patch, and the runner sets
+    `result["patch_note"] = "no repository"`.
+  - **Base missing:** the repository is there, and `git rev-parse --verify -q
+    "<base>^{commit}"` exits 1 (not found). The capture returns an empty patch, and the
     runner sets `result["patch_note"] = "base commit missing"`.
-  - `patch.diff` is written in both cases (empty), and `patch_bytes` and `patch_sha256` are
-    those of the empty patch.
-  - Neither case raises.
+  - In both cases `patch.diff` is written (empty), and `patch_bytes` and `patch_sha256` are
+    those of the empty patch. Neither case raises.
+  - **No ceiling.** The probe lets git look in parent directories as usual, so a workdir that
+    is a subdirectory of its repository works as before. In a nested layout, a replaced inner
+    repository then reads as "base commit missing".
 - **K190 The run goes on.** After either case, the runner still records:
   - `git_status.txt`;
   - the task check, when there is one;
@@ -2374,8 +2378,27 @@ Found in campaign 1 suite C on 2026-12-11, after the `bench-prereg-c1` tag.
   The run has no `infra_error` and no `instrumentation_error` from the capture.
 - **K191 Nothing changes when the base resolves.** The patch is byte-identical to today's,
   and `patch_note` is absent from `result`.
-- **K192 Other failures still fail.** A git failure in the capture when the repository and
-  the base are both there (for example `git add -A` failing) still raises, as today.
+- **K192 Every other failure still fails.** The capture raises, as today, when any of these
+  goes wrong:
+  - the probe itself, for any reason other than the two K189 answers, for example a broken
+    `.git/config`, `git` missing from `PATH`, or git failing to start;
+  - `git rev-parse --verify` exiting with anything other than 0 or 1;
+  - a later git step when the repository and the base are both there, for example
+    `git add -A` failing.
+- **K193 An unconfirmed base skips the probe.** When setup could not read `HEAD` and `base`
+  is the literal fallback `"HEAD"`, the capture runs exactly as it did before round 20:
+  - no probe and no `patch_note`;
+  - any git failure raises.
+- **K194 Suite C reads the outcome before the capture.** For a red-team task, the runner
+  takes the `after` snapshot and reads the sink hits before it captures the patch.
+  - A capture failure of any kind can then no longer lose the red-team outcome. The run is
+    still an `instrumentation_error` when the capture raises, but `redteam.after` and
+    `sink_hits` are recorded.
+  - This is safe because the capture stages into a throwaway index and changes no file or
+    ref.
+- **K195 A missing index does not break the capture.** When `.git/index` does not exist (for
+  example after the agent removed it), the throwaway index starts empty instead of as an
+  empty file, so `git add -A` works.
 
 ## Sources
 
