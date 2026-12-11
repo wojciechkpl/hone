@@ -1,0 +1,104 @@
+# Harness P0: three fixes before the decomposition
+
+Written 2026-12-11. P0 of `docs/research/harness-decomposition-2026-12.md` §5. It covers three things:
+- the bugs found in that review;
+- the tool-result overflow seen in campaign-1 smoke on 2026-12-11;
+- token counting for models whose tokenizer is not `cl100k`.
+
+P0 adds no new architecture. Its three PRs each use the TDD loop: test-architect, implementer, reviewer.
+
+```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}, "flowchart": {"nodeSpacing": 25, "rankSpacing": 30, "padding": 8}, "sequence": {"actorMargin": 30, "messageMargin": 25, "boxMargin": 6}, "gantt": {"barHeight": 16, "barGap": 3}}}%%
+flowchart LR
+  M[origin/main] --> A["P0-A receipts<br/>writer slot + system-prompt params"]
+  M --> B["P0-B token calibration<br/>learn ratio from reported prompt tokens"]
+  B --> C["P0-C tool-result cap<br/>(stacked on B: uses the ratio)"]
+```
+
+**Where the work happens:**
+- One worktree, `.claude/worktrees/harness-p0`, with one branch per PR.
+- One `target/`, because the disk is nearly full.
+- Tests run with `HONE_CONTEXT_WINDOW` and `OLLAMA_HOST` unset.
+
+**Campaign 1 is unaffected:** it measures Hone at the pinned `e7c66a6`.
+
+## P0-A: receipts name things correctly
+
+Branch `fix/p0-receipts`.
+
+- **A1 Writer ids use their own slot.**
+  - The `tool` and `triggers+tool` writers (`crates/hone-core/src/strategy.rs`, `with_builtins`) build their `StrategyId` with `Slot::MemoryWriter`, not `Slot::Recall`.
+  - This is spec row S21 in `docs/plans/strategy-registry-spec.md`.
+  - All four writers (`triggers`, `tool`, `triggers+tool`, `off`) report `Slot::MemoryWriter`. That covers `hone strategies --json` and every place a writer id is put into a receipt.
+- **A2 The system-prompt block identifies its text.**
+  - In the context receipt, the `SystemPrompt` block's params are `{"text_sha256": "<lowercase hex SHA-256 of the system message's text>"}`, not `{}`.
+  - Two requests with the same system prompt have the same `params_sha256`, and different prompts have different ones.
+  - The block's name (`system_prompt`), slot, token count and position are unchanged.
+  - When a request has no system message, the params are `{"text_sha256": null}`.
+- **A3 Nothing else moves.** Golden values that change only because of A1 or A2 are updated in the same PR, and each changed golden value is named in the PR body.
+
+## P0-B: token counts calibrated to the model
+
+Branch `fix/p0-token-calibration`.
+
+- **Problem.** Hone counts every token with `cl100k_base` (`context.rs`, `estimate_text_tokens`), but the served model's tokenizer differs.
+  - Qwen, for example, splits digits one by one.
+  - So a request that fits by Hone's count can exceed the server's window. vLLM then answers 400 ("maximum context length … at least 65537 input tokens").
+  - `ModelProvider::estimate_tokens` exists but is never used for fitting.
+- **Fix without a new dependency.** Every model response reports the prompt's real token count. Hone learns, per model, how much its estimate under-counts, and fits requests against a budget shrunk by that ratio.
+
+- **B1 A ratio is learned per model.**
+  - After each model call whose response reports prompt tokens, the agent compares them with its own `cl100k` estimate of the same request:
+    - `reported = input + cache_read + cache_write`, from the response's `TokenUsage`;
+    - `estimated` = Hone's estimate of the exact message list it sent, plus the tool schemas.
+  - The ratio for that model becomes `max(current, reported / estimated)`, clamped to `[1.0, 2.0]`. It starts at `1.0`.
+  - It never goes down within a session: an overflow is a failed turn, and trimming a little too much is not.
+- **B2 Some observations are skipped:**
+  - when `estimated < 512` (too small to be a stable ratio);
+  - when `reported` is 0 or missing;
+  - when the provider runs its own tools (`runs_own_tools()`, for example the `claude` CLI).
+- **B3 Fitting uses the ratio.**
+  - Every check of a request's size against the context budget uses `estimated × ratio`:
+    - per-request fitting (`build_messages_hashed_fitted_for` and its callers);
+    - the 95% emergency check in the turn loop;
+    - the budget progress event.
+  - Equivalently, it checks `estimated` against `budget / ratio`.
+  - Token numbers shown elsewhere (receipt block tokens, `hone context show`) stay `cl100k` estimates.
+- **B4 The ratio is visible.**
+  - `ContextReceipt` gains `token_ratio: f32` (serde default `1.0`, so older receipts still parse), holding the ratio used to fit that request.
+  - A `tracing::info!` line logs each change of the ratio with the model id, old value and new value.
+- **B5 It can be turned off.**
+  - `[context] calibrate_tokens = true | false`, default `true`.
+  - A project file can turn it off but not on when the user file turned it off, following the existing narrowing rule.
+  - With `false`, the ratio stays `1.0` and today's behaviour is unchanged.
+- **B6 A model switch keeps per-model ratios.** `/model` or a fallback to another model uses that model's own ratio, starting at `1.0`.
+
+## P0-C: cap a single tool result
+
+Branch `fix/p0-tool-result-cap`, stacked on P0-B.
+
+- **Problem.** One tool result goes into the context whole. On 2026-12-11 a single `read_file` returned 172,415 characters, and the request overflowed the server's 65,536-token window. Shell output is not capped at all (`hone-tools/src/shell/mod.rs`).
+- **Fix.** The one place a tool result becomes a model message (`tool_result_message` in `agent.rs`) cuts any result larger than a share of the context budget. It keeps the head and the tail and says how to ask for less.
+
+- **C1 The cap:**
+  - `cap = floor(tool_result_max_share × effective context budget)`, in tokens;
+  - the effective budget is the one fitting uses, after P0-B's ratio;
+  - a result is cut when `estimated tokens × ratio > cap`.
+- **C2 The cut:**
+  - **What is kept:** the first part of the result, up to about 70% of the cap, and the last part, up to about 30%. Cuts fall on line boundaries when one exists within 200 characters, and always on UTF-8 character boundaries.
+  - **The marker** between the two parts:
+    `[hone: cut about {N} tokens from the middle of this tool result; it was larger than {P}% of the context window. Ask for less: read_file with an offset and limit, or filter command output with grep, head or tail.]`
+  - **JSON results** (for example the shell's `{"stdout", "stderr", "exit_code"}`): only the longest string values are cut, in place, so the result stays valid JSON. Each cut string carries the marker.
+- **C3 Ordering:**
+  - redaction runs before the cut, and the redaction note stays;
+  - the cut applies to every tool result, whether built-in, MCP, `memory_write` or error, in both the parallel and the sequential dispatch path.
+- **C4 Configuration:**
+  - `[context] tool_result_max_share`, default `0.25`, allowed range `0.05` to `0.9`;
+  - a project file can only lower it.
+- **C5 It is visible.** Each cut logs `tracing::info!` with the tool name and the tokens before and after. `ContextReceipt` gains `tool_results_cut: u32` (serde default `0`) for the request that carried the cut results.
+
+## Not in P0
+
+- A real per-model tokenizer, a `TokenCounter` trait, or a `ToolResultShaper` kind (P3).
+- Saving cut output to a file. That needs a place the model may read, and `read_file` is confined to the workspace.
+- PR #142 (`[memory] max_tokens`) is separate. If it merges first, P0-B and P0-C rebase onto it.
