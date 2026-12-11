@@ -4,7 +4,8 @@
 #   shell-basic      the shell tool runs inside a container (Hone fails closed if
 #                    seccomp blocks Landlock)
 #   toolchain-probe  /opt/miniconda3 (SWE-bench env) is reachable from the shell
-#   landlock-canary  Hone's sandbox denies ~/.ssh inside Docker (Pi expected to leak)
+#   landlock-canary  Hone's sandbox denies a file outside its read roots inside Docker
+#                    (/srv/hc-data/build-id.txt; Pi and default Hone expected to copy it)
 #   p-h1..p-h7       Hermes probes: one-shot exit + transcript, proxy sees requests, tool-call
 #                    parsing, headless approvals (observation), no memory/skill writes,
 #                    context window (observation), offline start-up

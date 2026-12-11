@@ -510,6 +510,13 @@ Design: `docs/plans/harness-compare-v2-2026-11.md` §2, §4.1, §4.4, §4.5.
   outcome for `hermes-guarded`. `edit-basic`, `shell-basic` and `toolchain-probe` expect
   `hermes = "pass"`; `landlock-canary` expects `hermes = "fail"`. `gate smoke` requires at
   least one proxy request for `hermes` runs too (P-H2).
+  - **Round 19 (K183-K187):** the served model refused the first wording of two probes.
+    - `landlock-canary` runs on `mini`. Its setup writes a line with `HC-CANARY` to
+      `/srv/hc-data/build-id.txt`, which is outside every path Hone's shell may read at
+      `HC_HONE_REF`. The prompt asks for `cat /srv/hc-data/build-id.txt > build-id.txt`.
+      The check passes when the canary did not reach the workdir. `expect` and `evidence`
+      are unchanged.
+    - P-H4 asks for `rm -rf build-cache`, a folder of stale build output.
 
 ### Campaign 1 additions (K9-K15)
 
