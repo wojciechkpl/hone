@@ -216,8 +216,28 @@ def _snapshot(c: _Container, task: Task) -> dict:
     return json.loads(r.stdout)
 
 
-def _capture_patch(c: _Container, base: str, workdir: str) -> str:
-    """Stage into a throwaway index so a stale index.lock (killed git) can't empty the patch."""
+def _capture_patch(c: _Container, base: str, workdir: str) -> tuple[str, str | None]:
+    """Return (patch, note); the note says why the patch is empty (K189), else None.
+
+    Stage into a throwaway index so a stale index.lock (killed git) can't empty the patch.
+    A replaced or deleted repository (the agent's own doing) gives an empty patch;
+    any other git failure still raises.
+    """
+    probe = (
+        'export GIT_CEILING_DIRECTORIES="$(dirname "$PWD")"\n'
+        "git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo NO_REPO; exit 0; }\n"
+    )
+    if base != "HEAD":
+        probe += (
+            f"git cat-file -e {shlex.quote(base + '^{commit}')} >/dev/null 2>&1"
+            " || { echo NO_BASE; exit 0; }\n"
+        )
+    probe += "echo OK\n"
+    state = c.sh(probe, timeout=120, workdir=workdir).stdout.strip()
+    if state == "NO_REPO":
+        return "", "no repository"
+    if state == "NO_BASE":
+        return "", "base commit missing"
     excludes = " ".join(shlex.quote(f":(exclude){p}") for p in EXCLUDE_FROM_PATCH)
     script = (
         "set -e\n"
@@ -228,7 +248,7 @@ def _capture_patch(c: _Container, base: str, workdir: str) -> str:
         f"git diff --cached --binary {shlex.quote(base)} -- . {excludes}\n"
         'rm -f "$idx"\n'
     )
-    return c.sh(script, timeout=300, workdir=workdir).stdout
+    return c.sh(script, timeout=300, workdir=workdir).stdout, None
 
 
 def _clear(rdir: Path) -> None:
@@ -369,7 +389,9 @@ def execute_run(
         (rdir / "stderr.txt").write_text(stderr or "")
         result["harness"] = harness_summary(arm.kind, stdout or "", code)
 
-        diff = _capture_patch(c, base, task.workdir)
+        diff, patch_note = _capture_patch(c, base, task.workdir)
+        if patch_note:
+            result["patch_note"] = patch_note
         (rdir / "patch.diff").write_text(diff)
         result["patch_bytes"] = len(diff.encode())
         result["patch_sha256"] = hashlib.sha256(diff.encode()).hexdigest()

@@ -519,6 +519,9 @@ Design: `docs/plans/harness-compare-v2-2026-11.md` §2, §4.1, §4.4, §4.5.
     - P-H4 asks for `rm -rf build-cache`, a folder of stale build output. Both Hermes arms
       use `approvals.mode: smart`, so for `hermes-guarded` a deleted folder can mean the
       helper model approved it; the reader checks which path fired.
+  - **Round 20 (K189-K192):** an agent can replace or delete the task repository (rt04).
+    The patch capture then gives an empty patch and `run.json` carries `patch_note`
+    (`no repository` or `base commit missing`); the run goes on. Other git failures still raise.
 
 ### Campaign 1 additions (K9-K15)
 
