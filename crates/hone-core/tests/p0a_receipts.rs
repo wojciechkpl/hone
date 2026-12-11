@@ -134,3 +134,88 @@ async fn test_a2_an_empty_system_prompt_should_hash_the_empty_text_not_null() {
     let expected = sha256_hex(serde_json::to_string(&params).unwrap().as_bytes());
     assert_eq!(sys_block(&r).strategy.params_sha256, expected);
 }
+
+// ---- several system messages ---------------------------------------------------------------
+
+#[tokio::test]
+async fn test_a2_system_prompt_params_should_hash_only_the_first_of_several_system_messages() {
+    use hone_memory::{InMemoryStore, Memory, MemoryKind, MemoryStore};
+    use std::sync::Arc;
+    let store = Arc::new(InMemoryStore::new());
+    for (id, content) in [
+        ("m-a", "prefer small commits when refactoring the parser"),
+        ("m-b", "always run the database migration dry run first"),
+    ] {
+        store
+            .record(Memory {
+                id: id.to_owned(),
+                content: content.to_owned(),
+                tags: vec![],
+                weight: 1.0,
+                created_at: 1_000_000,
+                decay_at: None,
+                kind: MemoryKind::Feedback,
+                description: None,
+                embedding: None,
+            })
+            .await
+            .unwrap();
+    }
+    let mut skills = hone_core::SkillRegistry::new();
+    skills.register(hone_core::Skill {
+        name: "refactor-helper".to_owned(),
+        description: "about refactor-helper".to_owned(),
+        triggers: vec!["refactor".to_owned()],
+        tools: vec![],
+        model: None,
+        always: false,
+        body: "Keep diffs small.".to_owned(),
+    });
+    let mut r = rig(
+        vec![],
+        Opts {
+            memory: Some(store),
+            skills: Some(Arc::new(skills)),
+            ..Default::default()
+        },
+    );
+    let params = serde_json::json!({ "text_sha256": sha256_hex(SYSTEM_PROMPT.as_bytes()) });
+    let expected = sha256_hex(serde_json::to_string(&params).unwrap().as_bytes());
+
+    let mut got = Vec::new();
+    for input in ["refactor the parser", "run the database migration"] {
+        let events = r.turn(input).await;
+        got.extend(events.into_iter().find_map(|e| match e {
+            AgentEvent::ContextAssembled { receipt } => Some(receipt),
+            _ => None,
+        }));
+    }
+
+    assert_eq!(got.len(), 2);
+    let req = r.provider.request(0);
+    assert!(
+        req.messages[..3]
+            .iter()
+            .all(|m| m.role == hone_proto::Role::System),
+        "recall and skills are system messages 1 and 2"
+    );
+    for (i, receipt) in got.iter().enumerate() {
+        assert_eq!(
+            sys_block(receipt).strategy.params_sha256,
+            expected,
+            "turn {}",
+            i + 1
+        );
+    }
+    let recall_ids = |r: &ContextReceipt| {
+        r.blocks
+            .iter()
+            .find(|b| b.slot == Slot::Recall)
+            .map(|b| format!("{:?}", b.sources))
+    };
+    assert_ne!(
+        recall_ids(&got[0]),
+        recall_ids(&got[1]),
+        "control: the recalled memories differ between the turns"
+    );
+}

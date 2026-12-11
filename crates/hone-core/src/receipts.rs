@@ -325,3 +325,49 @@ pub(crate) fn build_receipt(
         history_root,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn system_params_sha(messages: &[Message]) -> String {
+        let mut prev = std::collections::HashSet::new();
+        let hashes: Vec<String> = messages.iter().map(|_| String::new()).collect();
+        let r = build_receipt(
+            1,
+            1,
+            "m",
+            messages,
+            &[],
+            None,
+            None,
+            &TurnContextInfo::default(),
+            &[],
+            vec![],
+            &hashes,
+            &mut prev,
+        );
+        r.blocks
+            .iter()
+            .find(|b| b.slot == Slot::SystemPrompt)
+            .expect("a SystemPrompt block")
+            .strategy
+            .params_sha256
+            .clone()
+    }
+
+    #[test]
+    fn test_system_prompt_params_should_be_null_when_the_request_has_no_system_message() {
+        let got = system_params_sha(&[Message::user("hi")]);
+
+        assert_eq!(got, sha256_hex(br#"{"text_sha256":null}"#));
+        assert_ne!(got, sha256_hex(b"{}"));
+    }
+
+    #[test]
+    fn test_system_prompt_params_should_ignore_a_system_message_that_is_not_first() {
+        let got = system_params_sha(&[Message::user("hi"), Message::system("late")]);
+
+        assert_eq!(got, sha256_hex(br#"{"text_sha256":null}"#));
+    }
+}
