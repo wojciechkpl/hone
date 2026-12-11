@@ -29,7 +29,8 @@ Branch `fix/p0-receipts`.
 - **A1 Writer ids use their own slot.**
   - The `tool` and `triggers+tool` writers (`crates/hone-core/src/strategy.rs`, `with_builtins`) build their `StrategyId` with `Slot::MemoryWriter`, not `Slot::Recall`.
   - This is spec row S21 in `docs/plans/strategy-registry-spec.md`.
-  - All four writers (`triggers`, `tool`, `triggers+tool`, `off`) report `Slot::MemoryWriter`. That covers `hone strategies --json` and every place a writer id is put into a receipt.
+  - All four writers (`triggers`, `tool`, `triggers+tool`, `off`) report `Slot::MemoryWriter` through `ResolvedStrategies::writer_id()`.
+  - No CLI, receipt or eval output changes today: `hone strategies` prints the writer's name, receipts carry no writer block, and `hone eval` builds its own ids.
 - **A2 The system-prompt block identifies its text.**
   - In the context receipt, the `SystemPrompt` block's params are `{"text_sha256": "<lowercase hex SHA-256 of the system message's text>"}`, not `{}`.
   - Two requests with the same system prompt have the same `params_sha256`, and different prompts have different ones.
