@@ -1,7 +1,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 //! G4 and G6 of `docs/plans/fts5-recall-spec.md` through a real `Agent` with a
 //! `SqliteStore`: choosing `[memory] recaller = "fts5"` makes receipts name `fts5` with
-//! params `{"exclude":["outcome"],"limit":5}`; with an encrypted store the choice falls
+//! params `{"exclude":["outcome"],"limit":5,"max_tokens":2000}`; with an encrypted store the choice falls
 //! back to `bm25` (receipts name `bm25`).
 //!
 //! API required (new): `fts5` registered as a built-in recaller in
@@ -106,7 +106,7 @@ async fn test_g4_receipts_should_name_the_fts5_strategy_with_its_params() {
     assert_eq!(b.strategy.name, "fts5");
     assert_eq!(
         b.strategy.params_sha256,
-        sha256_hex(br#"{"exclude":["outcome"],"limit":5}"#)
+        sha256_hex(br#"{"exclude":["outcome"],"limit":5,"max_tokens":2000}"#)
     );
     assert!(recalled_m1(b), "recalled through fts5: {:?}", b.sources);
 }

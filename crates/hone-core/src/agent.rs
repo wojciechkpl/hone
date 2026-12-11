@@ -17,7 +17,7 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
-use crate::context::{ContextManager, estimate_text_tokens};
+use crate::context::{ContextManager, estimate_text_tokens, token_end_offsets};
 use crate::context_injector::{ContextInjector, SkeletonStrategy};
 use crate::cost::CostAccumulator;
 use crate::egress_log::{EgressEntry, EgressLog, SpanKind, TraceContext, now_rfc3339, preview};
@@ -746,6 +746,125 @@ pub(crate) const SEMANTIC_RECALL_FETCH: usize = 20;
 const DEDUP_CANDIDATES: usize = 1000;
 /// The RRF constant `k` for fusing BM25 and semantic recall.
 pub(crate) const RECALL_RRF_K: usize = 60;
+/// Fewest tokens left in the recall budget for a shortened memory to be worth adding.
+const MIN_CUT_TOKENS: u32 = 100;
+/// Ends a memory shortened to fit `[memory] max_tokens`.
+const CUT_MARKER: &str = " [\u{2026} cut to fit memory.max_tokens]";
+/// The heading of the recall block.
+const RECALL_HEADING: &str = "\n\n## Relevant context from memory:\n";
+/// What goes in front of the recall block in the system message that carries it.
+const RECALL_MESSAGE_PREFIX: &str = "# Relevant Memories\n\n";
+
+// The best-ranked memory must get at least `MIN_CUT_TOKENS` after the heading even
+// at the lowest `[memory] max_tokens` (the heading's own cost is checked by a test).
+const _: () = assert!(MIN_CUT_TOKENS < *hone_config::strategy::MEMORY_MAX_TOKENS_RANGE.start());
+
+/// Tokens of the recall message as sent: `RECALL_MESSAGE_PREFIX` plus `block`.
+fn recall_message_tokens(block: &str) -> u32 {
+    estimate_text_tokens(&format!("{RECALL_MESSAGE_PREFIX}{block}"))
+}
+
+/// Tokens a text adds to a message, without the per-message overhead.
+fn added_tokens(text: &str) -> u32 {
+    estimate_text_tokens(text).saturating_sub(4)
+}
+
+/// Builds the recall block from `items` (label, content), best first, so that the
+/// message carrying it stays within `max_tokens`. Memories go in whole while they
+/// fit. The first that does not is shortened to a prefix that fits (see
+/// `prefix_that_fits`), plus `CUT_MARKER`, when at least `MIN_CUT_TOKENS` are left;
+/// otherwise it is left out. Everything after it is left out. Returns the block
+/// (empty when nothing fits) and how many of `items`, from the start, it holds.
+///
+/// Lines start after a line break and the tokenizer never joins a token across one,
+/// so the cost of the message is the cost of its parts added up. Each line is encoded
+/// once; the whole message is encoded once at the end, and the budget is lowered by
+/// any overshoot left (the join of a cut prefix and the marker can differ).
+fn fit_recall_block(items: &[(&str, &str)], max_tokens: u32) -> (String, usize) {
+    let mut budget = max_tokens;
+    loop {
+        let (block, sent) = fit_by_parts(items, budget);
+        let over = recall_message_tokens(&block).saturating_sub(max_tokens);
+        if sent == 0 || over == 0 {
+            return (block, sent);
+        }
+        budget = budget.saturating_sub(over);
+    }
+}
+
+/// `fit_recall_block` with the cost of the parts added up (see there).
+fn fit_by_parts(items: &[(&str, &str)], budget: u32) -> (String, usize) {
+    let mut block = String::from(RECALL_HEADING);
+    let mut used = recall_message_tokens(&block);
+    let mut sent = 0;
+    for (label, content) in items {
+        let head = format!("- {label}");
+        // A prefix that already overflows decides without encoding all of a huge
+        // memory (the encoder is quadratic within one long unbroken run).
+        let window = char_boundary_at_or_below(content, budget as usize * 8);
+        let overflows = window < content.len()
+            && used + added_tokens(&format!("{head}{}", &content[..window]))
+                > budget.saturating_add(2);
+        let line = format!("{head}{content}\n");
+        // Encoded once: a long memory that fits costs a full encode.
+        let line_cost = (!overflows).then(|| added_tokens(&line));
+        if let Some(cost) = line_cost.filter(|c| used + c <= budget) {
+            used += cost;
+            block.push_str(&line);
+            sent += 1;
+            continue;
+        }
+        let left = budget.saturating_sub(used);
+        if left >= MIN_CUT_TOKENS {
+            let prefix = prefix_that_fits(&head, content, left);
+            block = format!("{block}{head}{prefix}{CUT_MARKER}\n");
+            sent += 1;
+        }
+        break;
+    }
+    if sent == 0 {
+        block.clear();
+    }
+    (block, sent)
+}
+
+/// The largest char boundary of `text` that is at most `at`.
+fn char_boundary_at_or_below(text: &str, at: usize) -> usize {
+    let mut end = at.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
+/// A prefix of `content` for which `head` + prefix + `CUT_MARKER` + a line break adds
+/// at most `left` tokens. It ends on a token of the content's own encoding, snapped to
+/// a char boundary, so it can be a few tokens shorter than the longest that fits: at
+/// most the tokens of the char it stops before, plus one for the join. The content is
+/// encoded once per window, and the window grows by doubling until it holds more tokens
+/// than fit (or is all of the content), so a huge memory is not encoded whole.
+fn prefix_that_fits<'a>(head: &str, content: &'a str, left: u32) -> &'a str {
+    let line_tokens =
+        |end: usize| added_tokens(&format!("{head}{}{CUT_MARKER}\n", &content[..end]));
+    let want = left.saturating_sub(added_tokens(&format!("{head}{CUT_MARKER}\n"))) as usize;
+    let mut window = char_boundary_at_or_below(content, left as usize * 6);
+    loop {
+        let ends = token_end_offsets(&content[..window]);
+        if ends.len() > want || window == content.len() {
+            let end_of = |n: usize| match n {
+                0 => 0,
+                n => char_boundary_at_or_below(content, ends[n - 1]),
+            };
+            let mut n = want.min(ends.len());
+            // Tokens can join differently next to the marker: step back until it fits.
+            while end_of(n) > 0 && line_tokens(end_of(n)) > left {
+                n -= 1;
+            }
+            return &content[..end_of(n)];
+        }
+        window = char_boundary_at_or_below(content, window.saturating_mul(2));
+    }
+}
 
 /// How many context receipts an agent keeps (the newest).
 const MAX_KEPT_RECEIPTS: usize = 10_000;
@@ -1144,6 +1263,9 @@ impl Agent {
     /// as an appendix for the system prompt.  Returns the prompt appendix and
     /// (id, snippet) pairs for the `MemoryRecalled` event.  Returns empty
     /// values when no store is configured or no relevant memories exist.
+    ///
+    /// The block is capped by `[memory] max_tokens` for every recaller (see
+    /// `fit_recall_block`); memories left out by the cap go in `RecallInfo.dropped`.
     async fn fetch_relevant_memories(
         &self,
         query: &str,
@@ -1160,8 +1282,8 @@ impl Agent {
             return (String::new(), vec![], RecallInfo::default());
         }
 
-        // Candidates fetched and then cut, for the context receipt.
-        let mut cut_ids: Vec<String> = Vec::new();
+        // Candidates fetched but ranked past `top_k`, for the context receipt.
+        let mut past_top_k_ids: Vec<String> = Vec::new();
         let mut semantic = false;
         let mut custom: Option<hone_proto::StrategyId> = None;
 
@@ -1249,7 +1371,7 @@ impl Agent {
             semantic = embedder_ran;
             let mut semantic_memories = semantic_memories;
             if semantic_memories.len() > top_k {
-                cut_ids.extend(semantic_memories.split_off(top_k).into_iter().map(|m| m.id));
+                past_top_k_ids.extend(semantic_memories.split_off(top_k).into_iter().map(|m| m.id));
             }
 
             // Fuse via RRF when both signals are present; otherwise use whichever is non-empty
@@ -1258,7 +1380,7 @@ impl Agent {
                 let semantic_ids: Vec<String> =
                     semantic_memories.iter().map(|m| m.id.clone()).collect();
                 let fused_ids = hone_memory::rrf_fuse(&[bm25_ids, semantic_ids], RECALL_RRF_K);
-                cut_ids.extend(fused_ids.iter().skip(top_k).cloned());
+                past_top_k_ids.extend(fused_ids.iter().skip(top_k).cloned());
                 let mut by_id: std::collections::HashMap<String, hone_memory::Memory> =
                     std::collections::HashMap::new();
                 for m in bm25_memories
@@ -1280,30 +1402,54 @@ impl Agent {
         if final_memories.is_empty() {
             return (String::new(), vec![], RecallInfo::default());
         }
-        if final_memories
+
+        // The cap on the recall message (see `fit_recall_block`).
+        let max_tokens = strategies.memory_max_tokens;
+        let items: Vec<(&str, &str)> = final_memories
+            .iter()
+            .map(|m| {
+                let label = if crate::memory_write::is_model_written(&m.tags) {
+                    "(model-written) "
+                } else {
+                    ""
+                };
+                (label, m.content.as_str())
+            })
+            .collect();
+        let (prompt, sent_count) = fit_recall_block(&items, max_tokens);
+        let (sent, left_out) = final_memories.split_at(sent_count);
+        let budget_dropped: Vec<String> = left_out.iter().map(|m| m.id.clone()).collect();
+        if sent
             .iter()
             .any(|m| crate::memory_write::is_model_written(&m.tags))
         {
             self.note_untrusted_label("recalled model-written memory");
         }
+        let mut dropped: Vec<String> = past_top_k_ids
+            .into_iter()
+            .filter(|id| !final_memories.iter().any(|m| &m.id == id))
+            .collect();
+        for id in budget_dropped {
+            if !dropped.contains(&id) {
+                dropped.push(id);
+            }
+        }
         let info = RecallInfo {
-            ids: final_memories.iter().map(|m| m.id.clone()).collect(),
+            ids: sent.iter().map(|m| m.id.clone()).collect(),
             semantic,
             top_k,
+            max_tokens,
             exclude: exclude
                 .iter()
                 .map(|k| crate::strategy::kind_name(*k).to_owned())
                 .collect(),
             custom,
             fts5: strategies.recaller_kind == RecallerKind::Fts5 && !fts5_failed,
-            dropped: cut_ids
-                .into_iter()
-                .filter(|id| !final_memories.iter().any(|m| &m.id == id))
-                .collect(),
+            dropped,
             duration_ms: started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32,
         };
 
-        let entries: Vec<(String, String)> = final_memories
+        let entries: Vec<(String, String)> = sent
             .iter()
             .map(|m| {
                 (
@@ -1312,15 +1458,6 @@ impl Agent {
                 )
             })
             .collect();
-        let mut prompt = String::from("\n\n## Relevant context from memory:\n");
-        for mem in &final_memories {
-            let label = if crate::memory_write::is_model_written(&mem.tags) {
-                "(model-written) "
-            } else {
-                ""
-            };
-            prompt.push_str(&format!("- {label}{}\n", mem.content));
-        }
         (prompt, entries, info)
     }
 
@@ -2185,8 +2322,7 @@ impl Agent {
                 let memory_msg = Message {
                     role: hone_proto::Role::System,
                     content: hone_proto::Content::Text(format!(
-                        "# Relevant Memories\n\n{}",
-                        memories
+                        "{RECALL_MESSAGE_PREFIX}{memories}"
                     )),
                     tool_calls: vec![],
                     tool_call_id: None,
@@ -4713,5 +4849,48 @@ impl AgentHandle {
     /// in-flight command before terminating.
     pub async fn shutdown(self) {
         let _ = self.cmd_tx.send(AgentCommand::Shutdown).await;
+    }
+}
+
+#[cfg(test)]
+mod recall_fit_tests {
+    use super::*;
+
+    #[test]
+    fn the_lowest_budget_leaves_room_for_the_heading_and_a_minimum_cut() {
+        let heading = recall_message_tokens(RECALL_HEADING);
+        let floor = *hone_config::strategy::MEMORY_MAX_TOKENS_RANGE.start();
+        assert!(heading + MIN_CUT_TOKENS <= floor, "heading costs {heading}");
+    }
+
+    #[test]
+    fn whole_memories_fit_and_the_rest_are_left_out() {
+        let (block, sent) = fit_recall_block(&[("", "one"), ("", "two")], 2000);
+        assert_eq!(sent, 2);
+        assert_eq!(block, format!("{RECALL_HEADING}- one\n- two\n"));
+    }
+
+    #[test]
+    fn a_long_memory_is_cut_to_the_space_and_stops_the_rest() {
+        let long = "word ".repeat(5000);
+        let (block, sent) = fit_recall_block(&[("", &long), ("", "later")], 300);
+        assert_eq!(sent, 1);
+        assert!(block.ends_with(&format!("{CUT_MARKER}\n")));
+        let t = recall_message_tokens(&block);
+        assert!((284..=300).contains(&t), "tokens {t}");
+    }
+
+    #[test]
+    fn nothing_sent_gives_an_empty_block() {
+        let (block, sent) = fit_recall_block(&[("", &"word ".repeat(500))], 50);
+        assert_eq!((block.as_str(), sent), ("", 0));
+    }
+
+    #[test]
+    fn a_cut_keeps_a_multibyte_text_on_char_boundaries() {
+        let long = "日本語".repeat(3000);
+        let (block, sent) = fit_recall_block(&[("(model-written) ", &long)], 400);
+        assert_eq!(sent, 1);
+        assert!(recall_message_tokens(&block) <= 400);
     }
 }

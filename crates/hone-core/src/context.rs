@@ -1956,6 +1956,28 @@ fn bpe() -> Option<&'static CoreBPE> {
     BPE.get()
 }
 
+/// Encodes `text` once and returns the byte offset where each token ends, so the
+/// first `n` tokens are `text[..ends[n - 1]]` (the offset may fall inside a
+/// multi-byte char; callers snap it to a boundary). Without the tokenizer it
+/// assumes 4 bytes per token, as `estimate_text_tokens` does.
+pub(crate) fn token_end_offsets(text: &str) -> Vec<usize> {
+    match bpe() {
+        Some(enc) => {
+            let tokens = enc.encode_ordinary(text);
+            let mut end = 0;
+            enc._decode_native_and_split(tokens)
+                .map(|piece| {
+                    end += piece.len();
+                    end
+                })
+                .collect()
+        }
+        None => (1..=text.len().div_ceil(4))
+            .map(|n| (n * 4).min(text.len()))
+            .collect(),
+    }
+}
+
 /// Estimate the number of tokens in a message using tiktoken (`cl100k_base`).
 ///
 /// Falls back to the 4-chars-per-token heuristic if the tokenizer cannot be

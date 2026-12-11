@@ -191,10 +191,15 @@ To use another installed model for one run, pass `--model ollama:<name>`.
 
 ## Keep recalled memories small
 
-Hone adds up to five saved memories to every prompt (`[memory] top_k`), and there is no
-token limit on them. Long ones, such as saved question-and-answer conversations, can fill
-a small context by themselves. In one setup five conversation memories made a one-line
-prompt 32,497 input tokens; without them it was 6,905.
+Hone adds up to five saved memories to every prompt (`[memory] top_k`), at most 2,000
+tokens of them by default (`[memory] max_tokens`). Memories go in whole while they fit; the
+first one that doesn't fit is cut, and the rest are left out. Before this limit existed,
+long memories such as saved question-and-answer conversations could fill a small context
+by themselves: in one setup five of them made a one-line prompt 32,497 input tokens;
+without them it was 6,905.
+
+The limit uses Hone's own token estimate, which can count a local model's tokenizer low
+(about a quarter low in that setup), so leave some room.
 
 See what a prompt costs and what it is made of:
 
@@ -208,7 +213,8 @@ A large `recall` block means memories are the cause. Limit them in
 
 ```toml
 [memory]
-exclude_kinds = ["outcome", "conversation"]   # never recall saved conversations
+max_tokens = 1000                               # recalled memories in all (default 2000)
+# exclude_kinds = ["outcome", "conversation"]   # or never recall saved conversations
 # top_k = 2                                     # or recall fewer memories (default 5)
 # recaller = "none"                             # or recall nothing
 ```

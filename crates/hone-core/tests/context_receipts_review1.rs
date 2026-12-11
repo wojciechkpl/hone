@@ -3,7 +3,7 @@
 //!
 //! CR18: the recall strategy is `bm25+semantic:rrf` whenever an embedder is configured
 //! and ran for the query, even when it returned nothing. Its params come from the
-//! agent's constants: `{"exclude":["outcome"],"limit":5,"rrf_k":60,"semantic_fetch":20}`
+//! agent's constants: `{"exclude":["outcome"],"limit":5,"max_tokens":2000,"rrf_k":60,"semantic_fetch":20}`
 //! (agent.rs: limit 5, `SEMANTIC_RECALL_FETCH` = 20, RRF k = 60), hashed as canonical
 //! JSON with sorted keys.
 //!
@@ -92,7 +92,7 @@ async fn test_cr18_an_embedder_that_found_nothing_should_still_name_the_fusion_s
     assert_eq!(recall.strategy.name, "bm25+semantic:rrf");
     assert_eq!(
         recall.strategy.params_sha256,
-        sha256_hex(br#"{"exclude":["outcome"],"limit":5,"rrf_k":60,"semantic_fetch":20}"#),
+        sha256_hex(br#"{"exclude":["outcome"],"limit":5,"max_tokens":2000,"rrf_k":60,"semantic_fetch":20}"#),
         "params carry the agent's limit, RRF k and semantic fetch size"
     );
 }

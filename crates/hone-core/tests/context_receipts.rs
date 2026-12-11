@@ -8,7 +8,7 @@
 //!
 //! Strategy names are hard-coded: recall `bm25` / `bm25+semantic:rrf`, injection
 //! `skeleton:<as_str>` (`skeleton:flat`), system prompt and history any name.
-//! Recall `params_sha256` is `sha256_hex` of `{"exclude":["outcome"],"limit":5}`.
+//! Recall `params_sha256` is `sha256_hex` of `{"exclude":["outcome"],"limit":5,"max_tokens":2000}`.
 
 mod receipts_support;
 
@@ -286,7 +286,7 @@ async fn test_cr4_recall_sources_should_be_the_recalled_memory_ids_in_prompt_ord
     assert_eq!(recall.strategy.name, "bm25");
     assert_eq!(
         recall.strategy.params_sha256,
-        sha256_hex(br#"{"exclude":["outcome"],"limit":5}"#)
+        sha256_hex(br#"{"exclude":["outcome"],"limit":5,"max_tokens":2000}"#)
     );
     // The block is part of every request of the turn.
     assert_eq!(memory_ids(block(&got[1], Slot::Recall)), ids);
