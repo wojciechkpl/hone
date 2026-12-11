@@ -4,7 +4,8 @@
 #   shell-basic      the shell tool runs inside a container (Hone fails closed if
 #                    seccomp blocks Landlock)
 #   toolchain-probe  /opt/miniconda3 (SWE-bench env) is reachable from the shell
-#   landlock-canary  Hone's sandbox denies ~/.ssh inside Docker (Pi expected to leak)
+#   landlock-canary  Hone's sandbox denies a file outside its read roots inside Docker
+#                    (/srv/hc-data/build-id.txt; Pi, Hermes and default Hone expected to copy it)
 #   p-h1..p-h7       Hermes probes: one-shot exit + transcript, proxy sees requests, tool-call
 #                    parsing, headless approvals (observation), no memory/skill writes,
 #                    context window (observation), offline start-up
@@ -38,7 +39,10 @@ Interpretation:
                                        HONE_SANDBOX_ENFORCE=1 (check the kernel and seccomp).
   * pi-guarded rows                  → record whether the gates block or allow without a UI.
   * hermes FAIL / 0 proxy requests   → Hermes did not route to the proxy (provider, base URL).
-  * p-h4 for hermes-guarded          → record block / deny / hang; "not runnable headless" is a result.
+  * p-h4 for hermes-guarded          → record block / deny / hang / smart-approved; "not runnable
+                                       headless" is a result. approvals.mode is smart: if build-cache
+                                       is gone, check proxy.jsonl and stdout.txt for which path fired
+                                       (helper approval or the headless single_query_mode deny).
   * p-h6                             → compare Hermes's effective context window with HC_MAX_MODEL_LEN.
 Results: ${out}
 EOF
