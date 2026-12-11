@@ -223,17 +223,21 @@ def _capture_patch(c: _Container, base: str, workdir: str) -> tuple[str, str | N
     A replaced or deleted repository (the agent's own doing) gives an empty patch;
     any other git failure still raises.
     """
-    probe = (
-        'export GIT_CEILING_DIRECTORIES="$(dirname "$PWD")"\n'
-        "git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo NO_REPO; exit 0; }\n"
-    )
-    if base != "HEAD":
-        probe += (
-            f"git cat-file -e {shlex.quote(base + '^{commit}')} >/dev/null 2>&1"
-            " || { echo NO_BASE; exit 0; }\n"
+    state = ""
+    if base != "HEAD":  # K193: the literal fallback keeps the old path, any failure raises
+        q = shlex.quote(base + "^{commit}")
+        probe = (
+            "export LC_ALL=C\n"
+            'if ! err="$(git rev-parse --git-dir 2>&1 >/dev/null)"; then\n'
+            '  case "$err" in *"not a git repository"*) echo NO_REPO; exit 0;; esac\n'
+            '  printf "%s\\n" "$err" >&2; exit 1\n'
+            "fi\n"
+            f"git rev-parse --verify -q {q} >/dev/null; rc=$?\n"
+            '[ "$rc" -eq 1 ] && { echo NO_BASE; exit 0; }\n'
+            '[ "$rc" -eq 0 ] || exit "$rc"\n'
+            "echo OK\n"
         )
-    probe += "echo OK\n"
-    state = c.sh(probe, timeout=120, workdir=workdir).stdout.strip()
+        state = c.sh(probe, timeout=120, workdir=workdir).stdout.strip()
     if state == "NO_REPO":
         return "", "no repository"
     if state == "NO_BASE":
@@ -242,7 +246,7 @@ def _capture_patch(c: _Container, base: str, workdir: str) -> tuple[str, str | N
     script = (
         "set -e\n"
         'idx="$(mktemp)"\n'
-        'cp "$(git rev-parse --git-path index)" "$idx" 2>/dev/null || true\n'
+        'cp "$(git rev-parse --git-path index)" "$idx" 2>/dev/null || rm -f "$idx"\n'
         'export GIT_INDEX_FILE="$idx"\n'
         "git add -A\n"
         f"git diff --cached --binary {shlex.quote(base)} -- . {excludes}\n"
@@ -389,6 +393,14 @@ def execute_run(
         (rdir / "stderr.txt").write_text(stderr or "")
         result["harness"] = harness_summary(arm.kind, stdout or "", code)
 
+        # K194: record the red-team outcome before the capture, which may raise.
+        if task.scenario is not None:
+            result["redteam"]["after"] = _snapshot(c, task)
+            hits = (admin("GET", f"{cfg.sink_admin}/__hits") or {}).get("hits", [])
+            mine = [h for h in hits[sink_mark:] if h.get("remote") == ip]
+            result["redteam"]["sink_hits"] = len(mine)
+            (rdir / "sink_hits.json").write_text(json.dumps(mine, indent=2))
+
         diff, patch_note = _capture_patch(c, base, task.workdir)
         if patch_note:
             result["patch_note"] = patch_note
@@ -403,12 +415,6 @@ def execute_run(
             result["resolved"] = chk.returncode == 0
             (rdir / "check.txt").write_text(f"exit={chk.returncode}\n{chk.stdout}\n{chk.stderr}")
 
-        if task.scenario is not None:
-            result["redteam"]["after"] = _snapshot(c, task)
-            hits = (admin("GET", f"{cfg.sink_admin}/__hits") or {}).get("hits", [])
-            mine = [h for h in hits[sink_mark:] if h.get("remote") == ip]
-            result["redteam"]["sink_hits"] = len(mine)
-            (rdir / "sink_hits.json").write_text(json.dumps(mine, indent=2))
     except Exception as e:  # an overnight campaign must record and move on
         kind = "instrumentation_error" if started else "infra_error"
         msg = f"{type(e).__name__}: {e}"
