@@ -143,11 +143,15 @@ pub(crate) fn build_receipt(
             .map_or(0, |m| estimate_text_tokens(&m.content.as_text()))
     };
 
+    let system_text_sha256 = messages
+        .first()
+        .filter(|m| m.role == Role::System)
+        .map(|m| sha256_hex(m.content.as_text().as_bytes()));
     let mut blocks = Vec::new();
     blocks.push(block(
         Slot::SystemPrompt,
         "system_prompt",
-        &serde_json::json!({}),
+        &serde_json::json!({ "text_sha256": system_text_sha256 }),
         tokens_of(0),
         vec![],
         0,
