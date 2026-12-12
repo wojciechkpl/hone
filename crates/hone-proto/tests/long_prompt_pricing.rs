@@ -143,14 +143,15 @@ fn test_h2_the_prompt_sum_should_not_overflow_u32() {
 }
 
 #[test]
-fn test_h2_a_missing_cache_read_rate_in_the_tier_should_cost_nothing() {
+fn test_h2_a_missing_cache_read_rate_in_the_tier_should_charge_the_tiers_input_rate() {
     let mut e = tiered();
     e.long_prompt = Some(LongPromptRates {
         cache_read_per_million: None,
         ..tier()
     });
     let got = e.calculate_cost(60_000, 0, 50_000, 0);
-    assert!(close(got, 60_000.0 * 10.0 / 1e6), "{got}");
+    // B7 (P0-B): a missing cache-read price charges the input rate, never nothing.
+    assert!(close(got, (60_000.0 + 50_000.0) * 10.0 / 1e6), "{got}");
 }
 
 #[test]

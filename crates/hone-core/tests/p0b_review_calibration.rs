@@ -207,3 +207,64 @@ async fn test_b3_fitting_should_use_the_fallbacks_ratio_for_a_request_to_the_pri
     assert!(sent <= 41_000, "fitted to 64K/1.6 = 40K, sent {sent}");
     assert!(sent >= 25_000, "over-trimmed: {sent}");
 }
+
+// ---- B8: receipts count like fitting -----------------------------------------------------
+
+fn history_block_tokens(receipt: &serde_json::Value) -> i64 {
+    receipt["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["slot"] == "history")
+        .expect("a history block")["tokens"]
+        .as_i64()
+        .unwrap()
+}
+
+/// The non-system messages of the request the provider got, counted with the estimator that
+/// includes tool-call names and arguments (the framing differs by a few tokens per call).
+fn sent_tokens_with_arguments(r: &Rig) -> i64 {
+    let msgs: Vec<_> = r
+        .provider
+        .last_request()
+        .messages
+        .into_iter()
+        .filter(|m| !matches!(m.role, hone_proto::Role::System))
+        .collect();
+    estimate_with_arguments(&msgs) as i64
+}
+
+#[tokio::test]
+async fn test_b8_the_receipts_history_block_should_count_tool_call_arguments_like_fitting() {
+    let mut h = filler("a", 2_000);
+    h.extend(write_file_call("wf1", 1_800));
+    h.extend(filler("b", 1_000));
+    let r = spawn(Calib::constant(1.0));
+    r.h.load_history(h).await;
+
+    let receipts = r.turn("go").await;
+
+    let counted = history_block_tokens(&receipts[0]);
+    let want = sent_tokens_with_arguments(&r);
+    assert!(
+        want > 6_000,
+        "precondition: the arguments are in the request: {want}"
+    );
+    assert!(
+        (counted - want).abs() <= 40,
+        "history block {counted} tokens, the request is {want} counting arguments"
+    );
+
+    // Guard: a history without tool calls keeps today's numbers (exactly the plain count).
+    let plain = spawn(Calib::constant(1.0));
+    plain.fill_to("a", 3_000).await;
+    let receipts = plain.turn("go").await;
+    let msgs: Vec<_> = plain
+        .provider
+        .last_request()
+        .messages
+        .into_iter()
+        .filter(|m| !matches!(m.role, hone_proto::Role::System))
+        .collect();
+    assert_eq!(history_block_tokens(&receipts[0]), estimate(&msgs) as i64);
+}

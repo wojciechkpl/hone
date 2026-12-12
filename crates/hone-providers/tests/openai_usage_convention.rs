@@ -5,8 +5,8 @@
 //! without `prompt_tokens_details`, `input = prompt_tokens`.
 
 use futures::StreamExt;
-use hone_proto::{Message, ModelId, PricingEntry, ProviderEvent, TokenUsage};
-use hone_providers::{CompletionRequest, ModelProvider, OpenAiProvider};
+use hone_proto::{Message, ModelId, ProviderEvent, TokenUsage};
+use hone_providers::{CompletionRequest, ModelProvider, OpenAiProvider, PricingTable};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -86,17 +86,13 @@ async fn test_b7_edge_cases_should_follow_the_same_convention() {
 async fn test_b7_an_openai_usage_should_cost_the_uncached_part_at_the_input_rate_and_the_cached_part_at_the_cache_rate()
  {
     let u = usage_for(WARM, false).await;
-    let pricing = PricingEntry {
-        model: ModelId::new("openai:gpt-4o"),
-        input_per_million: 2.5,
-        output_per_million: 10.0,
-        cache_read_per_million: Some(1.25),
-        cache_creation_per_million: None,
-        long_prompt: None,
-    };
+    let table = PricingTable::default_table();
+    let pricing = table
+        .get(&ModelId::new("openai:gpt-4o"))
+        .expect("shipped entry");
 
     let cost = pricing.calculate_cost(u.input, u.output, u.cache_read, u.cache_creation);
 
-    let want = 476.0 * 2.5e-6 + 1024.0 * 1.25e-6 + 3.0 * 10.0e-6;
+    let want = 476.0 * 2.5e-6 + 1024.0 * 1.25e-6 + 3.0 * 10.0e-6; // shipped gpt-4o rates
     assert!((cost - want).abs() < 1e-12, "cost {cost}, want {want}");
 }
