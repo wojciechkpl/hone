@@ -102,18 +102,22 @@ Branch `fix/p0-tool-result-cap`, stacked on P0-B.
   - a result is cut when its Hone estimate is over `cap`. The ratio is applied once, through the budget.
   - The cap is computed when the result is added, from the ratio known then. A later rise in the ratio doesn't re-cut results already in the history; fitting handles that.
 - **C2 The cut:**
-  - **What is kept:** the first part of the result, up to about 70% of the cap, and the last part, up to about 30%. Room for the marker is reserved inside the cap, so a cut result never goes over it. Cuts fall on line boundaries when one exists within 200 bytes, and always on UTF-8 character boundaries.
+  - **What is kept:** the first part of the result, up to about 70% of the cap, and the last part, up to about 30%. Room for the marker is reserved inside the cap, so a cut result never goes over it, unless the cap is smaller than the marker itself (about 70 tokens). Cuts fall on line boundaries when one exists within 200 bytes, and always on UTF-8 character boundaries.
   - **The marker** between the two parts:
     `[hone: cut about {N} tokens from the middle of this tool result; it was larger than {P}% of the context budget. Ask for less: read_file with an offset and limit, grep for what you need, or filter command output with grep, head or tail.]`
-  - **JSON results** (for example the shell's `{"stdout", "stderr", "exit_code"}`): only the longest string values are cut, in place, so the result stays valid JSON. Each cut string carries the marker.
-  - **Arrays.** When cutting strings can't bring a JSON result under the cap (for example `glob`'s `{"files": [...]}` with thousands of short paths, `grep`'s matches, or an MCP list), elements are dropped from the middle of the largest array. Its first elements, up to about 70% of the cap, and its last, up to about 30%, are kept, with one marker string element in between. The result stays valid JSON.
-  - **Last resort.** If it is still over the cap, the serialized text is cut as plain text with the marker.
+  - **JSON results are shrunk recursively, and stay valid JSON.** A result that parses as JSON (for example the shell's `{"stdout", "stderr", "exit_code"}`, `glob`'s `{"files": [...]}`, `grep`'s matches, or an MCP list) is shrunk to the room it has:
+    - **Object:** each field gets a share of the room in proportion to its serialized size, after fields small enough to keep whole are kept whole. Each field is shrunk to its share, so two large shell streams both keep their head and tail.
+    - **String:** cut as text, keeping head and tail around a marker.
+    - **Array:** the first elements, up to about 70% of its room, and the last, up to about 30%, are kept, with one marker string element in between. An element too big for its share is itself shrunk, recursively, rather than dropped. So nested and grouped results keep something from each end.
+    - **Numbers, booleans and null** are kept.
+    - The result is valid JSON whenever the cap is larger than the marker. Plain-text cutting of a JSON result is a last resort for a cap smaller than that.
   - **Cut or not is decided by the cap, never by content.** A result whose text happens to contain the marker text, for example a file of Hone's own source or a saved session, is cut like any other, and it isn't counted as cut unless Hone cut it.
 - **C3 Ordering:**
   - redaction runs before the cut, and the redaction note stays;
   - the cut applies to every tool result, whether built-in, MCP, `memory_write` or error, in both the parallel and the sequential dispatch path;
   - one tool message never goes over the cap. When a guard note or auto-read is appended to a call's own result, the auto-read gives up room first: it is cut to what the call's result and the guard's hint leave, so the read's header survives. The combined message is then capped as a final safety.
-  - Tool messages loaded through `LoadHistory`, for example from sessions saved before this change, are capped as they are loaded.
+  - Tool messages loaded through `LoadHistory`, for example from sessions saved before this change, are capped as they are loaded, by the same JSON-aware rule. The next save stores the cut version, as compression and trimming already do; the CHANGELOG says so.
+  - The guard auto-read is cut once, to the room left by the call's own result, so its one marker states the real amount, and the cut is counted.
   - The orchestrator's merge prompt is not a tool result and stays out of scope; the PR body says so.
 - **C4 Configuration:**
   - `[context] tool_result_max_share`, default `0.25`, allowed range `0.05` to `0.9`;
@@ -121,7 +125,7 @@ Branch `fix/p0-tool-result-cap`, stacked on P0-B.
   - it is shown in `hone strategies` with its origin, and it is part of `hone eval`'s strategy ids, like `calibrate_tokens`.
 - **C5 It is visible.**
   - Each cut logs `tracing::info!` with the tool name and the tokens before and after.
-  - `ContextReceipt` gains `tool_results_cut: u32` (serde default `0`): the number of tool messages in that request that Hone cut.
+  - `ContextReceipt` gains `tool_results_cut: u32` (serde default `0`): the number of tool messages in that request that Hone cut in this run. A result cut by an earlier run and loaded on resume isn't counted.
   - The count is tracked per stored message, so a provider that reuses tool-call ids (Ollama's `call_{name}`) doesn't make later uncut results count. A history dedup pointer to a cut result counts as cut.
 
 ## Not in P0
