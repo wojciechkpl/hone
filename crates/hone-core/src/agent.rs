@@ -738,6 +738,8 @@ pub struct Agent {
     /// Per-model calibration ratios (reported / estimated prompt tokens), keyed by
     /// model id; absent = 1.0. Only ever raised, within [1.0, 2.0].
     token_ratios: HashMap<String, f32>,
+    /// Per-message cl100k counts by message hash, for calibration.
+    estimate_cache: HashMap<String, u32>,
 }
 
 /// Candidates asked of the semantic recall: more than the 5 used, because
@@ -940,6 +942,7 @@ impl Agent {
             worker: None,
             context_window_override,
             token_ratios: HashMap::new(),
+            estimate_cache: HashMap::new(),
         }
     }
 
@@ -1038,7 +1041,8 @@ impl Agent {
     }
 
     /// The most history one request to the current model may carry: its budget,
-    /// lowered by the fallback models the provider says may serve it instead.
+    /// lowered by the fallback models the provider says may serve it instead, and
+    /// by the calibration ratio (see [`Agent::token_ratio`]).
     fn request_budget(&self) -> u32 {
         let fallbacks = self.config.provider.fallback_models(&self.config.model);
         let budget = self
@@ -1053,17 +1057,53 @@ impl Agent {
         }
     }
 
-    /// The calibration ratio of the current model: 1.0 until a response has shown
-    /// that Hone's cl100k estimate under-counts it, and always 1.0 when
-    /// `calibrate_tokens` is off.
+    /// The calibration ratio requests are fitted with: the largest learned ratio
+    /// across the current model and its fallback models (the budget is already the
+    /// smallest window of them, so a request that fits the primary still fits a
+    /// fallback with a coarser tokenizer). 1.0 until a response has shown that
+    /// Hone's cl100k estimate under-counts, and always 1.0 when `calibrate_tokens`
+    /// is off.
     fn token_ratio(&self) -> f32 {
-        if !self.strategies.calibrate_tokens {
+        if !self.strategies.calibrate_tokens || self.token_ratios.is_empty() {
             return 1.0;
         }
-        self.token_ratios
-            .get(self.config.model.as_str())
-            .copied()
-            .unwrap_or(1.0)
+        let of = |id: &str| self.token_ratios.get(id).copied().unwrap_or(1.0);
+        self.config
+            .provider
+            .fallback_models(&self.config.model)
+            .iter()
+            .map(|m| of(m.as_str()))
+            .fold(of(self.config.model.as_str()), f32::max)
+    }
+
+    /// Hone's estimate of `request`: every message's text and tool calls plus the
+    /// tool schemas. `hashes` (one per message, when they line up) key a cache of
+    /// per-message counts, so each message is tokenized once per session, not once
+    /// per call.
+    fn estimate_request(&mut self, request: &CompletionRequest, hashes: &[String]) -> u32 {
+        const CACHE_LIMIT: usize = 20_000;
+        if self.estimate_cache.len() > CACHE_LIMIT {
+            self.estimate_cache.clear();
+        }
+        let keyed = hashes.len() == request.messages.len();
+        let mut total: u32 = 0;
+        for (i, m) in request.messages.iter().enumerate() {
+            let n = if keyed {
+                *self
+                    .estimate_cache
+                    .entry(hashes[i].clone())
+                    .or_insert_with(|| crate::context::estimate_message_tokens(m))
+            } else {
+                crate::context::estimate_message_tokens(m)
+            };
+            total = total.saturating_add(n);
+        }
+        if !request.tools.is_empty() {
+            let schemas =
+                serde_json::to_string(&request.tools).map_or(0, |s| estimate_text_tokens(&s));
+            total = total.saturating_add(schemas);
+        }
+        total
     }
 
     /// Learn from one model call: `reported` prompt tokens (input + cache read +
@@ -1076,6 +1116,7 @@ impl Agent {
         model: &ModelId,
         reported: u64,
         request: &CompletionRequest,
+        hashes: &[String],
     ) {
         const MIN_ESTIMATE: u32 = 512;
         if !self.strategies.calibrate_tokens
@@ -1084,16 +1125,7 @@ impl Agent {
         {
             return;
         }
-        let mut estimated: u32 = request
-            .messages
-            .iter()
-            .map(|m| estimate_text_tokens(&m.content.as_text()))
-            .sum();
-        if !request.tools.is_empty() {
-            let schemas =
-                serde_json::to_string(&request.tools).map_or(0, |s| estimate_text_tokens(&s));
-            estimated = estimated.saturating_add(schemas);
-        }
+        let estimated = self.estimate_request(request, hashes);
         if estimated < MIN_ESTIMATE {
             return;
         }
@@ -2708,7 +2740,7 @@ impl Agent {
             }
 
             // Calibrate on what the model reported for the request it served.
-            self.observe_prompt_tokens(&call_model, call_prompt, &request);
+            self.observe_prompt_tokens(&call_model, call_prompt, &request, &message_hashes);
 
             // Truncation retry hint: if the provider cut off the response at
             // its token ceiling, inject a user message telling the model how

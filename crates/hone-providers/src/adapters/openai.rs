@@ -228,18 +228,20 @@ pub fn parse_sse_chunk(
 
     // Extract usage if present (appears in the final chunk alongside choices)
     if let Some(usage) = value.get("usage").filter(|u| !u.is_null()) {
-        let input = usage["prompt_tokens"].as_u64().unwrap_or(0) as u32;
+        let prompt = usage["prompt_tokens"].as_u64().unwrap_or(0) as u32;
         let output = usage["completion_tokens"].as_u64().unwrap_or(0) as u32;
-        if input > 0 || output > 0 {
+        if prompt > 0 || output > 0 {
             // OpenAI automatic prompt caching: cached_tokens reflects the number of
             // prompt tokens served from cache (kicks in for inputs >1024 tokens).
+            // `prompt_tokens` includes them; `TokenUsage.input` excludes cached tokens
+            // (as Anthropic's does and `calculate_cost` assumes), so take them out.
             let cached = usage
                 .get("prompt_tokens_details")
                 .and_then(|d| d.get("cached_tokens"))
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0) as u32;
             events.push(ProviderEvent::Usage(TokenUsage {
-                input,
+                input: prompt.saturating_sub(cached),
                 output,
                 cache_read: cached,
                 cache_creation: 0,

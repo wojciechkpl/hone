@@ -97,12 +97,14 @@ fn slots(sel: &StrategySelection) -> Vec<Slot> {
                 "phase": sel.graduated_phase.value,
                 "budget_ratio": sel.budget_ratio.value.map_or(Value::Null, float),
                 "budget_cap": sel.budget_cap.value.map_or(Value::Null, float),
+                "calibrate_tokens": sel.calibrate_tokens.value,
             }),
             origin: sel.compactor.origin.label(),
             param_origins: origins(&[
                 ("phase", sel.graduated_phase.origin.label()),
                 ("budget_ratio", sel.budget_ratio.origin.label()),
                 ("budget_cap", sel.budget_cap.origin.label()),
+                ("calibrate_tokens", sel.calibrate_tokens.origin.label()),
             ]),
         },
         Slot {

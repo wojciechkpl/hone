@@ -6,14 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Fixed: OpenAI cached prompt tokens were charged twice
+
+- **Before:** the OpenAI adapter reported the whole `prompt_tokens` as input tokens and the cached part of it as cache-read tokens too, so a request with a warm prompt cache was priced with the cached tokens at the input rate and again at the cache-read rate, and session cost, `[budget] session_limit_usd` and `honed` spend were over-counted.
+- **Now:** input tokens exclude the cached ones (`input = prompt_tokens - cached_tokens`, `cache_read = cached_tokens`), as Anthropic's usage already did, so each prompt token is priced once. The token totals Hone shows for OpenAI models drop by the cached part of each prompt.
+
 ### Changed: request fitting is calibrated to the model's own token count
 
-- **Before:** Hone counted every token with one tokenizer (`cl100k`), but the served model counts differently (Qwen, for one, splits digits one by one). A request that fit the context budget by Hone's count could exceed the server's window, and a server such as vLLM then refused it with a 400 ("maximum context length ...").
-- **Now:** each model response reports the prompt's real size (input + cache reads + cache writes). Hone compares it with its own estimate of the request it sent (messages plus tool schemas) and keeps a ratio per model: the larger of the current ratio and reported / estimated, between 1.0 and 2.0, starting at 1.0 and never lowered within a session. Fitting each request and the 95% "context nearly full" check use the estimate times that ratio, so a model that counts 1.6 times more than Hone gets a history trimmed to 1/1.6 of the budget from its second call on.
-  - Skipped: calls where the estimate is under 512 tokens, where the response reports no prompt tokens, and providers that run their own tools (the `claude` CLI).
+- **Before:** Hone counted every token with one tokenizer (`cl100k`), but the served model counts differently (Qwen, for one, splits digits one by one). A request that fit the context budget by Hone's count could exceed the server's window, and a server such as vLLM then refused it with a 400 ("maximum context length ..."). Hone's count also left out the arguments of tool calls, so a large `write_file` call was invisible to fitting.
+- **Now:** each model response reports the prompt's real size (input + cache reads + cache writes). Hone compares it with its own estimate of the request it sent (messages, their tool calls, and tool schemas) and keeps a ratio per model: the larger of the current ratio and reported / estimated, between 1.0 and 2.0, starting at 1.0 and never lowered within a session. Fitting each request uses the estimate times that ratio, so a model that counts 1.6 times more than Hone gets a history trimmed to 1/1.6 of the budget from its second call on, the second call of the same turn included. Tool-call names and arguments now count in every token estimate, so some histories with large tool calls are trimmed earlier than before.
+  - **The wrap-up comes earlier:** the "context nearly full" wrap-up (tools off, summarise now) now triggers at 0.95 / ratio of the budget by Hone's count; with a ratio of 1.6 that is at 59% of the budget.
+  - **Fallbacks:** the ratio used is the largest across the model and its `fallback_models`, as the budget is already the smallest window of them.
+  - Skipped: calls where the estimate is under 512 tokens, where the response reports no prompt tokens, and providers that run their own tools (the `claude` CLI). Ollama's `prompt_eval_count` leaves out prompt tokens served from its KV cache, so it under-reports; Hone then sees ratios below 1.0 and ignores them, which is safe but means calibration rarely engages on Ollama.
   - Each model has its own ratio: after `/model` or a fallback, the new model starts at 1.0, and usage is credited to the model that served the call.
   - Token numbers Hone shows (receipt block tokens, `hone context show`) stay plain `cl100k` estimates. Each context receipt has a new `token_ratio` (`1.0` in receipts from earlier versions) holding the ratio the request was fitted with, and Hone logs each change of a ratio at info level with the model id and both values.
-  - **Off switch:** `[context] calibrate_tokens = false` keeps the ratio at 1.0, as before. A project file can turn it off but not back on after your user file turned it off (ignored with a warning naming the file).
+  - **Off switch:** `[context] calibrate_tokens = false` keeps the ratio at 1.0, as before. A project file can turn it off but not back on after your user file turned it off (ignored with a warning naming the file). `hone strategies` shows the value and what set it, and `hone eval` includes it in its strategy ids. Agents built without a resolved selection (orchestrator lead and workers, the reviewer, server `/execute`) keep the default, on.
 
 ### Changed: context receipts name the system prompt and the memory writer correctly
 
