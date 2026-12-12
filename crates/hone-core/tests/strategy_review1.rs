@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use hone_config::resolve::ConfigLayer;
 use hone_config::strategy::{Flags, StrategySelection};
-use hone_core::strategy::{ResolvedStrategies, StrategyDeps, StrategyRegistry};
 use hone_core::Agent;
+use hone_core::strategy::{ResolvedStrategies, StrategyDeps, StrategyRegistry};
 use hone_proto::{AgentEvent, ContextReceipt, Slot, sha256_hex};
 use receipts_support::*;
 use serde_json::json;

@@ -95,7 +95,7 @@ async fn test_c1_a_result_over_the_cap_should_be_cut_and_one_under_it_left_alone
         split_at_marker(&big_text, "25").is_some(),
         "over the cap: cut"
     );
-    assert!(estimate_text_tokens(&big_text) <= CAP + 300);
+    assert!(estimate_text_tokens(&big_text) <= CAP);
 }
 
 #[tokio::test]
@@ -193,7 +193,7 @@ async fn test_c2_a_json_result_should_have_only_its_longest_strings_cut_and_stay
             .ends_with(cut.tail.trim_end_matches('\n'))
     );
     assert!(
-        estimate_text_tokens(&content) <= CAP + 300,
+        estimate_text_tokens(&content) <= CAP,
         "cut to about the cap"
     );
 }
@@ -211,7 +211,7 @@ async fn test_c3_the_cap_should_apply_in_the_sequential_path_too() {
         split_at_marker(&seen, "25").is_some(),
         "sequential dispatch is capped"
     );
-    assert!(estimate_text_tokens(&seen) <= CAP + 300);
+    assert!(estimate_text_tokens(&seen) <= CAP);
 }
 
 #[tokio::test]
@@ -246,7 +246,7 @@ async fn test_c3_the_cap_should_apply_to_error_results() {
             estimate_text_tokens(&content)
         );
         assert!(
-            estimate_text_tokens(&content) <= CAP + 400,
+            estimate_text_tokens(&content) <= CAP,
             "read_only={read_only}"
         );
     }
@@ -291,6 +291,11 @@ async fn test_c3_redaction_should_run_before_the_cut_and_its_note_should_stay() 
         assert!(
             content.contains("[hone: cut about "),
             "read_only={read_only}: and the result is cut"
+        );
+        assert!(
+            estimate_text_tokens(&content) <= CAP,
+            "read_only={read_only}: the whole message, note included, is within the cap: {}",
+            estimate_text_tokens(&content)
         );
     }
 }
