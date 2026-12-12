@@ -530,7 +530,10 @@ Design: `docs/plans/harness-compare-v2-2026-11.md` §2, §4.1, §4.4, §4.5.
 - When the base is the literal fallback `HEAD`, the probe is skipped and any failure raises.
 - A red-team run takes its `after` snapshot and sink hits before the capture, so a capture
   error still leaves them recorded (the run stays an `instrumentation_error`).
-- A missing index starts the throwaway index as no file.
+- A missing index starts the throwaway index from the base tree (`git read-tree <base>`), so
+  tracked files that match `.gitignore` are kept; with base `HEAD` it behaves as before.
+- Hits that arrive while the capture runs are no longer counted, because suite C reads the sink
+  hits before the capture.
 
 ### Campaign 1 additions (K9-K15)
 

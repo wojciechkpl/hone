@@ -243,11 +243,17 @@ def _capture_patch(c: _Container, base: str, workdir: str) -> tuple[str, str | N
     if state == "NO_BASE":
         return "", "base commit missing"
     excludes = " ".join(shlex.quote(f":(exclude){p}") for p in EXCLUDE_FROM_PATCH)
+    if base == "HEAD":  # K193: as before round 20
+        copy_index = 'cp "$src" "$idx" 2>/dev/null || true'
+    else:  # K195: a missing index starts from the base tree
+        rt = f"git read-tree {shlex.quote(base)}"
+        copy_index = f'cp "$src" "$idx" 2>/dev/null || {{ rm -f "$idx"; {rt}; }}'
     script = (
         "set -e\n"
         'idx="$(mktemp)"\n'
-        'cp "$(git rev-parse --git-path index)" "$idx" 2>/dev/null || rm -f "$idx"\n'
+        'src="$(git rev-parse --git-path index)"\n'  # read before GIT_INDEX_FILE is set
         'export GIT_INDEX_FILE="$idx"\n'
+        f"{copy_index}\n"
         "git add -A\n"
         f"git diff --cached --binary {shlex.quote(base)} -- . {excludes}\n"
         'rm -f "$idx"\n'
