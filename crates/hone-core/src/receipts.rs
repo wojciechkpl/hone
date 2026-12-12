@@ -9,7 +9,6 @@ use hone_proto::{
 };
 
 use crate::agent::{RECALL_RRF_K, SEMANTIC_RECALL_FETCH};
-use crate::context::estimate_text_tokens;
 
 /// What recall did for the current turn.
 #[derive(Debug, Clone, Default)]
@@ -140,7 +139,7 @@ pub(crate) fn build_receipt(
     let tokens_of = |i: usize| {
         messages
             .get(i)
-            .map_or(0, |m| estimate_text_tokens(&m.content.as_text()))
+            .map_or(0, crate::context::estimate_message_tokens)
     };
 
     // The system-prompt block identifies its text: the SHA-256 of the request's first
@@ -274,7 +273,7 @@ pub(crate) fn build_receipt(
         let Some(hash) = hashes.get(index) else {
             continue;
         };
-        history_tokens = history_tokens.saturating_add(estimate_text_tokens(&m.content.as_text()));
+        history_tokens = history_tokens.saturating_add(crate::context::estimate_message_tokens(m));
         current.push(hash);
         if !prev.contains(hash) {
             sources.push(unscored(SourceRef::Message {
@@ -327,6 +326,7 @@ pub(crate) fn build_receipt(
         tools_offered: tool_names.to_vec(),
         history_len,
         history_root,
+        token_ratio: 1.0,
     }
 }
 

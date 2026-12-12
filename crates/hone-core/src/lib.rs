@@ -66,7 +66,8 @@ pub use code_mode::{CodeModeOutput, CodeModeRunner};
 pub use complexity::{ComplexityClassifier, ComplexityTier};
 pub use context::{
     CONTEXT_WINDOW_ENV, ContextConfig, ContextManager, MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW,
-    TaskPhase, ToolPhaseKind, classify_tool_call, estimate_text_tokens, parse_context_window,
+    TaskPhase, ToolPhaseKind, classify_tool_call, estimate_message_tokens, estimate_text_tokens,
+    parse_context_window,
 };
 pub use context_injector::{
     ContextInjector, InjectionResult, RetrievalConfidence, SkeletonStrategy,

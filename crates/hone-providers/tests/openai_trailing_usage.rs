@@ -72,7 +72,7 @@ async fn test_u1_the_trailing_chunk_should_carry_cached_tokens_too() {
 
     let events = events_for(&[TEXT, STOP, trailing]).await;
 
-    assert_eq!(usages(&events), [(1500, 3, 1024)], "{events:?}");
+    assert_eq!(usages(&events), [(476, 3, 1024)], "{events:?}"); // B7: input excludes cached tokens
     assert_usage_before_first_done(&events);
 }
 

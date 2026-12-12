@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -735,6 +735,11 @@ pub struct Agent {
     worker: Option<WorkerRef>,
     /// Valid `HONE_CONTEXT_WINDOW` override, read once at construction.
     context_window_override: Option<u32>,
+    /// Per-model calibration ratios (reported / estimated prompt tokens), keyed by
+    /// model id; absent = 1.0. Only ever raised, within [1.0, 2.0].
+    token_ratios: HashMap<String, f32>,
+    /// Per-message cl100k counts by message hash, for calibration.
+    estimate_cache: HashMap<String, u32>,
 }
 
 /// Candidates asked of the semantic recall: more than the 5 used, because
@@ -936,6 +941,8 @@ impl Agent {
             session_approvals: Arc::new(SessionApprovals::default()),
             worker: None,
             context_window_override,
+            token_ratios: HashMap::new(),
+            estimate_cache: HashMap::new(),
         }
     }
 
@@ -1034,11 +1041,110 @@ impl Agent {
     }
 
     /// The most history one request to the current model may carry: its budget,
-    /// lowered by the fallback models the provider says may serve it instead.
+    /// lowered by the fallback models the provider says may serve it instead, and
+    /// by the calibration ratio (see [`Agent::token_ratio`]).
     fn request_budget(&self) -> u32 {
         let fallbacks = self.config.provider.fallback_models(&self.config.model);
-        self.context
-            .request_budget(self.config.model.model_name(), &fallbacks)
+        let budget = self
+            .context
+            .request_budget(self.config.model.model_name(), &fallbacks);
+        let ratio = self.token_ratio();
+        if ratio > 1.0 {
+            // estimate x ratio <= budget, i.e. estimate <= budget / ratio.
+            (budget as f32 / ratio) as u32
+        } else {
+            budget
+        }
+    }
+
+    /// The calibration ratio requests are fitted with: the largest learned ratio
+    /// across the current model and its fallback models (the budget is already the
+    /// smallest window of them, so a request that fits the primary still fits a
+    /// fallback with a coarser tokenizer). 1.0 until a response has shown that
+    /// Hone's cl100k estimate under-counts, and always 1.0 when `calibrate_tokens`
+    /// is off.
+    fn token_ratio(&self) -> f32 {
+        if !self.strategies.calibrate_tokens || self.token_ratios.is_empty() {
+            return 1.0;
+        }
+        let of = |id: &str| self.token_ratios.get(id).copied().unwrap_or(1.0);
+        self.config
+            .provider
+            .fallback_models(&self.config.model)
+            .iter()
+            .map(|m| of(m.as_str()))
+            .fold(of(self.config.model.as_str()), f32::max)
+    }
+
+    /// Hone's estimate of `request`: every message's text and tool calls plus the
+    /// tool schemas. `hashes` (one per message, when they line up) key a cache of
+    /// per-message counts, so each message is tokenized once per session, not once
+    /// per call.
+    fn estimate_request(&mut self, request: &CompletionRequest, hashes: &[String]) -> u32 {
+        const CACHE_LIMIT: usize = 20_000;
+        if self.estimate_cache.len() > CACHE_LIMIT {
+            self.estimate_cache.clear();
+        }
+        let keyed = hashes.len() == request.messages.len();
+        let mut total: u32 = 0;
+        for (i, m) in request.messages.iter().enumerate() {
+            let n = if keyed {
+                *self
+                    .estimate_cache
+                    .entry(hashes[i].clone())
+                    .or_insert_with(|| crate::context::estimate_message_tokens(m))
+            } else {
+                crate::context::estimate_message_tokens(m)
+            };
+            total = total.saturating_add(n);
+        }
+        if !request.tools.is_empty() {
+            let schemas =
+                serde_json::to_string(&request.tools).map_or(0, |s| estimate_text_tokens(&s));
+            total = total.saturating_add(schemas);
+        }
+        total
+    }
+
+    /// Learn from one model call: `reported` prompt tokens (input + cache read +
+    /// cache write) of `request`, served by `model`. Raises that model's ratio to
+    /// `reported / estimated`, clamped to [1.0, 2.0]; never lowers it. Skipped when
+    /// calibration is off, the provider runs its own tools, nothing was reported,
+    /// or the request is too small for a stable ratio.
+    fn observe_prompt_tokens(
+        &mut self,
+        model: &ModelId,
+        reported: u64,
+        request: &CompletionRequest,
+        hashes: &[String],
+    ) {
+        const MIN_ESTIMATE: u32 = 512;
+        if !self.strategies.calibrate_tokens
+            || reported == 0
+            || self.config.provider.runs_own_tools()
+        {
+            return;
+        }
+        let estimated = self.estimate_request(request, hashes);
+        if estimated < MIN_ESTIMATE {
+            return;
+        }
+        let observed = (reported as f64 / estimated as f64).clamp(1.0, 2.0) as f32;
+        let current = self
+            .token_ratios
+            .get(model.as_str())
+            .copied()
+            .unwrap_or(1.0);
+        if observed > current {
+            tracing::info!(
+                model = model.as_str(),
+                old = current,
+                new = observed,
+                "token ratio calibrated"
+            );
+            self.token_ratios
+                .insert(model.as_str().to_owned(), observed);
+        }
     }
 
     /// Total token usage of every model call this agent made, including calls
@@ -2260,7 +2366,9 @@ impl Agent {
                     .iter()
                     .map(|e| estimate_text_tokens(&e.text))
                     .sum::<u32>();
-            if !context_emergency && self.context.is_over_ratio(0.95, extra_tokens) {
+            // (estimate + extras) x ratio > 95% of the budget.
+            let fit_ratio = self.token_ratio();
+            if !context_emergency && self.context.is_over_ratio(0.95 / fit_ratio, extra_tokens) {
                 context_emergency = true;
                 tracing::warn!(
                     tokens = self.context.total_tokens(),
@@ -2387,7 +2495,7 @@ impl Agent {
                 // trim-only never runs phase compaction.
                 self.receipt_info.phase_compaction =
                     self.context.phase_compaction() && !self.receipt_info.trim_only;
-                let receipt = crate::receipts::build_receipt(
+                let mut receipt = crate::receipts::build_receipt(
                     self.turn_count,
                     model_call,
                     &request.model.to_string(),
@@ -2401,6 +2509,7 @@ impl Agent {
                     &message_hashes,
                     &mut self.receipt_history,
                 );
+                receipt.token_ratio = fit_ratio;
                 self.keep_receipt(&receipt, &turn_trace).await;
                 let _ = events.send(AgentEvent::ContextAssembled { receipt }).await;
             }
@@ -2629,6 +2738,9 @@ impl Agent {
                     _ => {}
                 }
             }
+
+            // Calibrate on what the model reported for the request it served.
+            self.observe_prompt_tokens(&call_model, call_prompt, &request, &message_hashes);
 
             // Truncation retry hint: if the provider cut off the response at
             // its token ceiling, inject a user message telling the model how
