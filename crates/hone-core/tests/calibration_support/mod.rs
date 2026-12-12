@@ -742,27 +742,43 @@ impl CapRig {
     }
 }
 
-/// `n` source lines of about `tokens` tokens in all: `row-00042 alpha beta gamma delta\n`.
+/// Source lines of about `tokens` tokens in all: `row-000042 alpha beta gamma delta epsilon\n`.
+/// Linear: each line is counted once (not the whole string again), minus its framing.
 pub fn lines_of(tokens: u32) -> String {
     let mut out = String::new();
+    let mut total = 0u32;
     let mut i = 0usize;
-    while estimate_text_tokens(&out) < tokens {
-        out.push_str(&format!("row-{i:06} alpha beta gamma delta epsilon\n"));
+    while total < tokens {
+        let line = format!("row-{i:06} alpha beta gamma delta epsilon\n");
+        total += estimate_text_tokens(&line) - 4;
+        out.push_str(&line);
         i += 1;
     }
     out
 }
 
-/// Multi-byte text without a single newline or space, about `tokens` tokens.
+/// Multi-byte text without a single newline or space, about `tokens` tokens (linear).
 pub fn multibyte_of(tokens: u32) -> String {
+    let chunk = "é日本語🙂ñ界".repeat(100);
+    let per = estimate_text_tokens(&chunk) - 4;
     let mut out = String::new();
-    while estimate_text_tokens(&out) < tokens {
-        out.push_str("é日本語🙂ñ界");
+    let mut total = 0u32;
+    while total < tokens {
+        out.push_str(&chunk);
+        total += per;
     }
     out
 }
 
-pub const MARKER_TAIL: &str = " tokens from the middle of this tool result; it was larger than {P}% of the context window. Ask for less: read_file with an offset and limit, or filter command output with grep, head or tail.]";
+pub fn tool_call_args(id: &str, name: &str, args: Value) -> hone_proto::ToolCallRequest {
+    hone_proto::ToolCallRequest {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        arguments: args,
+    }
+}
+
+pub const MARKER_TAIL: &str = " tokens from the middle of this tool result; it was larger than {P}% of the context budget. Ask for less: read_file with an offset and limit, grep for what you need, or filter command output with grep, head or tail.]";
 
 /// A tool message as the model sees it, taken apart. `visible` is the text a model reads: the
 /// content itself, or the string inside it when the content is a JSON string.
@@ -791,7 +807,10 @@ pub fn split_at_marker(text: &str, p: &str) -> Option<Cut> {
     assert!(
         text[start..].starts_with(&marker),
         "marker text is not exactly as specified: {:?}",
-        &text[start..(start + marker.len() + 20).min(text.len())]
+        text[start..]
+            .chars()
+            .take(marker.chars().count() + 20)
+            .collect::<String>()
     );
     Some(Cut {
         head: text[..start].trim_end_matches('\n').to_owned(),
