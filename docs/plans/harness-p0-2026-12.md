@@ -106,12 +106,15 @@ Branch `fix/p0-tool-result-cap`, stacked on P0-B.
   - **The marker** between the two parts:
     `[hone: cut about {N} tokens from the middle of this tool result; it was larger than {P}% of the context budget. Ask for less: read_file with an offset and limit, grep for what you need, or filter command output with grep, head or tail.]`
   - **JSON results are shrunk recursively, and stay valid JSON.** A result that parses as JSON (for example the shell's `{"stdout", "stderr", "exit_code"}`, `glob`'s `{"files": [...]}`, `grep`'s matches, or an MCP list) is shrunk to the room it has:
-    - **Object:** each field gets a share of the room in proportion to its serialized size, after fields small enough to keep whole are kept whole. Each field is shrunk to its share, so two large shell streams both keep their head and tail.
-      When the object has so many fields that a share would be smaller than a marker, fields are dropped from the middle in their order, like array elements. The first fields up to about 70% of the room and the last up to about 30% are kept, with one marker field (key `"…"`) in between.
+    - **Object:** fields small enough to keep whole are kept whole. The room left is split equally among the larger fields (each is bigger than an equal share), and each is shrunk to its share. So two large shell streams both keep their head and tail, and a slightly larger stderr never loses most of what it kept.
+      When the object has so many fields that a share would be smaller than a marker, fields are dropped from the middle in sorted key order, like array elements. The first fields up to about 70% of the room and the last up to about 30% are kept. A boundary field too big for its side is shrunk rather than skipped. One marker field with key `"…"` stands for the dropped fields; with sorted keys it appears last in the output.
     - **String:** cut as text, keeping head and tail around a marker.
-    - **Array:** the first elements, up to about 70% of its room, and the last, up to about 30%, are kept, with one marker string element in between. An element too big for its share is itself shrunk, recursively, rather than dropped. So nested and grouped results keep something from each end.
+    - **Array:** the first elements, up to about 70% of its room, and the last, up to about 30%, are kept, with one marker string element in between. An element too big for its share is itself shrunk, recursively, rather than dropped, so nested and grouped results keep something from each end.
+      - When one side would take every remaining element (for example a one-element array, the shape of an MCP result's `content`), it gets the whole room.
+      - The marker element appears only when elements were dropped, and its N counts only the dropped elements, because a shrunk element reports its own cut. So the markers' N values add up to what was really removed.
     - **Numbers, booleans and null** are kept.
-    - The result is valid JSON whenever the cap is larger than the marker. Plain-text cutting of a JSON result is a last resort for a cap smaller than that.
+    - The result is valid JSON whenever the cap is larger than the marker, unless a single object key is itself larger than the cap (keys are never cut). Plain-text cutting of a JSON result is a last resort for those cases.
+    - Each subtree is measured once, so shrinking deep JSON costs about its size, not its depth times its size.
   - **Cut or not is decided by the cap, never by content.** A result whose text happens to contain the marker text, for example a file of Hone's own source or a saved session, is cut like any other, and it isn't counted as cut unless Hone cut it.
 - **C3 Ordering:**
   - redaction runs before the cut, and the redaction note stays;
