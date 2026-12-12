@@ -107,6 +107,7 @@ fn receipt_with(wrap: impl Fn(&str) -> String) -> ContextReceipt {
         tools_offered: vec![],
         history_len: 0,
         history_root: String::new(),
+        token_ratio: 1.0,
     }
 }
 

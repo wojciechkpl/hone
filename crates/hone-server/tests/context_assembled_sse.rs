@@ -18,6 +18,7 @@ fn test_cr9_encode_event_should_name_and_carry_a_context_receipt() {
         tools_offered: vec!["read_file".to_owned()],
         history_len: 4,
         history_root: "cd".repeat(32),
+        token_ratio: 1.0,
     };
 
     let frame = encode_event(&AgentEvent::ContextAssembled { receipt }, 7);
