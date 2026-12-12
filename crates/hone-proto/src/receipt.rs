@@ -128,6 +128,15 @@ pub struct ContextReceipt {
     /// messages, in request order. The `History` block lists only the messages
     /// new or changed since the agent's previous receipt; this commits to all.
     pub history_root: String,
+    /// The calibration ratio (learned reported/estimated prompt tokens, in
+    /// `[1.0, 2.0]`) this request was fitted with. Block token counts stay plain
+    /// cl100k estimates. `1.0` in receipts written before calibration existed.
+    #[serde(default = "default_token_ratio")]
+    pub token_ratio: f32,
+}
+
+fn default_token_ratio() -> f32 {
+    1.0
 }
 
 /// Lowercase hex SHA-256 of `bytes`.

@@ -327,6 +327,7 @@ pub(crate) fn build_receipt(
         tools_offered: tool_names.to_vec(),
         history_len,
         history_root,
+        token_ratio: 1.0,
     }
 }
 

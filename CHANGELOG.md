@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Changed: request fitting is calibrated to the model's own token count
+
+- **Before:** Hone counted every token with one tokenizer (`cl100k`), but the served model counts differently (Qwen, for one, splits digits one by one). A request that fit the context budget by Hone's count could exceed the server's window, and a server such as vLLM then refused it with a 400 ("maximum context length ...").
+- **Now:** each model response reports the prompt's real size (input + cache reads + cache writes). Hone compares it with its own estimate of the request it sent (messages plus tool schemas) and keeps a ratio per model: the larger of the current ratio and reported / estimated, between 1.0 and 2.0, starting at 1.0 and never lowered within a session. Fitting each request and the 95% "context nearly full" check use the estimate times that ratio, so a model that counts 1.6 times more than Hone gets a history trimmed to 1/1.6 of the budget from its second call on.
+  - Skipped: calls where the estimate is under 512 tokens, where the response reports no prompt tokens, and providers that run their own tools (the `claude` CLI).
+  - Each model has its own ratio: after `/model` or a fallback, the new model starts at 1.0, and usage is credited to the model that served the call.
+  - Token numbers Hone shows (receipt block tokens, `hone context show`) stay plain `cl100k` estimates. Each context receipt has a new `token_ratio` (`1.0` in receipts from earlier versions) holding the ratio the request was fitted with, and Hone logs each change of a ratio at info level with the model id and both values.
+  - **Off switch:** `[context] calibrate_tokens = false` keeps the ratio at 1.0, as before. A project file can turn it off but not back on after your user file turned it off (ignored with a warning naming the file).
+
 ### Changed: context receipts name the system prompt and the memory writer correctly
 
 - **System prompt.** In each context receipt, the `system_prompt` block's params are now `{"text_sha256": "<SHA-256 of the system prompt>"}`; before, they were `{}`.
