@@ -140,10 +140,12 @@ pub const DEFAULT_FIXED_LINES: usize = 40;
 pub const DEFAULT_FIXED_OVERLAP: usize = 5;
 /// The default `[context.env-snapshot] timeout_secs`.
 pub const DEFAULT_ENV_TIMEOUT_SECS: u64 = 15;
-/// The accepted range of `[context.env-snapshot] timeout_secs`.
-/// `[context] tool_result_max_share`: default and allowed range.
+/// The default `[context] tool_result_max_share`: the share of the request budget
+/// one tool result may take.
 pub const DEFAULT_TOOL_RESULT_SHARE: f32 = 0.25;
+/// The accepted range of `[context] tool_result_max_share`.
 pub const TOOL_RESULT_SHARE_RANGE: std::ops::RangeInclusive<f32> = 0.05..=0.9;
+/// The accepted range of `[context.env-snapshot] timeout_secs`.
 pub const ENV_TIMEOUT_RANGE: std::ops::RangeInclusive<u64> = 1..=60;
 /// Valid `[context.skeleton] use` names.
 pub const SKELETON_NAMES: &[&str] = &[
