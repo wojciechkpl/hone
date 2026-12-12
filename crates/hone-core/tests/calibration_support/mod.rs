@@ -541,3 +541,264 @@ impl ServerRig {
         server_count(&self.server.bodies.lock().unwrap()[n], false)
     }
 }
+
+// ---- P0-C: a provider that calls tools, and tools that return big results ----------------
+
+/// Round `i` (the i-th model call of the session) calls these tools; an empty round or a call
+/// past the end answers with text. With `ratio`, every call reports `ratio x` Hone's estimate.
+pub struct ToolScript {
+    rounds: Vec<Vec<hone_proto::ToolCallRequest>>,
+    ratio: Option<f32>,
+    n: AtomicUsize,
+    pub requests: Mutex<Vec<CompletionRequest>>,
+}
+
+impl ToolScript {
+    pub fn new(rounds: Vec<Vec<hone_proto::ToolCallRequest>>, ratio: Option<f32>) -> Arc<Self> {
+        Arc::new(Self {
+            rounds,
+            ratio,
+            n: AtomicUsize::new(0),
+            requests: Mutex::new(Vec::new()),
+        })
+    }
+    pub fn request(&self, i: usize) -> CompletionRequest {
+        self.requests.lock().unwrap()[i].clone()
+    }
+    pub fn last_request(&self) -> CompletionRequest {
+        self.requests
+            .lock()
+            .unwrap()
+            .last()
+            .cloned()
+            .expect("a request")
+    }
+}
+
+#[async_trait]
+impl ModelProvider for ToolScript {
+    fn id(&self) -> &str {
+        "toolscript"
+    }
+    fn display_name(&self) -> &str {
+        "ToolScript"
+    }
+    fn supported_models(&self) -> Vec<ModelInfo> {
+        vec![]
+    }
+    async fn complete(
+        &self,
+        r: CompletionRequest,
+    ) -> Result<Pin<Box<dyn Stream<Item = ProviderEvent> + Send>>, ProviderError> {
+        let i = self.n.fetch_add(1, Ordering::SeqCst);
+        let est = estimate_with_arguments(&r.messages);
+        self.requests.lock().unwrap().push(r);
+        let calls = self.rounds.get(i).cloned().unwrap_or_default();
+        let mut events: Vec<ProviderEvent> = vec![];
+        if calls.is_empty() {
+            events.push(ProviderEvent::Token { text: "ok".into() });
+        }
+        events.extend(calls.into_iter().map(ProviderEvent::ToolCall));
+        if let Some(ratio) = self.ratio {
+            events.push(ProviderEvent::Usage(TokenUsage {
+                input: (est as f32 * ratio).ceil() as u32,
+                output: 5,
+                ..Default::default()
+            }));
+        }
+        events.push(ProviderEvent::Done);
+        Ok(Box::pin(stream::iter(events)))
+    }
+    fn estimate_tokens(&self, _m: &[Message]) -> u32 {
+        5
+    }
+    async fn health(&self) -> ProviderHealth {
+        ProviderHealth::Healthy
+    }
+}
+
+/// What a `BigTool` returns.
+#[derive(Clone)]
+pub enum Out {
+    Value(Value),
+    Error(String),
+}
+
+pub struct BigTool {
+    pub name: &'static str,
+    pub read_only: bool,
+    pub mcp: bool,
+    pub out: Out,
+}
+
+#[async_trait]
+impl hone_tools::Tool for BigTool {
+    fn name(&self) -> &str {
+        self.name
+    }
+    fn description(&self) -> &str {
+        "returns a fixed result"
+    }
+    fn schema(&self) -> Value {
+        serde_json::json!({ "type": "object" })
+    }
+    async fn call(
+        &self,
+        _i: hone_tools::ToolInput,
+        _c: &hone_tools::ToolContext,
+    ) -> Result<hone_tools::ToolOutput, hone_tools::ToolError> {
+        match &self.out {
+            Out::Value(v) => Ok(hone_tools::ToolOutput::new(v.clone())),
+            Out::Error(m) => Err(hone_tools::ToolError::Other(m.clone())),
+        }
+    }
+    fn layer(&self) -> hone_proto::ToolLayer {
+        if self.mcp {
+            hone_proto::ToolLayer::Mcp
+        } else {
+            hone_proto::ToolLayer::Native
+        }
+    }
+    fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+}
+
+pub fn tool(name: &'static str, read_only: bool, out: Out) -> Box<dyn hone_tools::Tool> {
+    Box::new(BigTool {
+        name,
+        read_only,
+        mcp: false,
+        out,
+    })
+}
+
+pub fn tool_call(id: &str, name: &str) -> hone_proto::ToolCallRequest {
+    hone_proto::ToolCallRequest {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        arguments: serde_json::json!({}),
+    }
+}
+
+pub struct CapRig {
+    pub h: AgentHandle,
+    pub provider: Arc<ToolScript>,
+}
+
+pub fn cap_rig(provider: Arc<ToolScript>, tools: Vec<Box<dyn hone_tools::Tool>>) -> CapRig {
+    cap_rig_with(provider, tools, None, None)
+}
+
+pub fn cap_rig_with(
+    provider: Arc<ToolScript>,
+    tools: Vec<Box<dyn hone_tools::Tool>>,
+    policy: Option<hone_core::PolicyConfig>,
+    strategies: Option<Arc<hone_core::strategy::ResolvedStrategies>>,
+) -> CapRig {
+    let mut c = agent_config(MODEL, Calib::constant(1.0));
+    c.provider = provider.clone();
+    let mut b = ToolRegistry::builder();
+    for t in tools {
+        b = b.register(t);
+    }
+    c.tools = b.build();
+    c.policy = policy;
+    CapRig {
+        h: AgentHandle::spawn_with_strategies(c, strategies),
+        provider,
+    }
+}
+
+impl CapRig {
+    pub async fn fill_to(&self, tag: &str, target: u32) {
+        let have = estimate_with_arguments(&self.h.get_messages().await);
+        if have < target {
+            self.h.load_history(filler(tag, target - have)).await;
+        }
+    }
+    pub async fn turn(&self, input: &str) -> Vec<Value> {
+        let (tx, mut rx) = mpsc::channel::<AgentEvent>(4096);
+        self.h.run_turn(input, tx).await.expect("turn");
+        let mut out = vec![];
+        while let Ok(e) = rx.try_recv() {
+            if let AgentEvent::ContextAssembled { receipt } = e {
+                out.push(serde_json::to_value(&receipt).unwrap());
+            }
+        }
+        out
+    }
+    /// The content of the tool-result message answering `id`, in the last request.
+    pub fn tool_message(&self, id: &str) -> String {
+        self.provider
+            .last_request()
+            .messages
+            .iter()
+            .find(|m| m.tool_call_id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("no tool result for {id} in the last request"))
+            .content
+            .as_text()
+            .to_string()
+    }
+}
+
+/// `n` source lines of about `tokens` tokens in all: `row-00042 alpha beta gamma delta\n`.
+pub fn lines_of(tokens: u32) -> String {
+    let mut out = String::new();
+    let mut i = 0usize;
+    while estimate_text_tokens(&out) < tokens {
+        out.push_str(&format!("row-{i:06} alpha beta gamma delta epsilon\n"));
+        i += 1;
+    }
+    out
+}
+
+/// Multi-byte text without a single newline or space, about `tokens` tokens.
+pub fn multibyte_of(tokens: u32) -> String {
+    let mut out = String::new();
+    while estimate_text_tokens(&out) < tokens {
+        out.push_str("é日本語🙂ñ界");
+    }
+    out
+}
+
+pub const MARKER_TAIL: &str = " tokens from the middle of this tool result; it was larger than {P}% of the context window. Ask for less: read_file with an offset and limit, or filter command output with grep, head or tail.]";
+
+/// A tool message as the model sees it, taken apart. `visible` is the text a model reads: the
+/// content itself, or the string inside it when the content is a JSON string.
+pub struct Cut {
+    pub head: String,
+    pub tail: String,
+    pub n: u64,
+    pub marker: String,
+}
+
+pub fn visible(content: &str) -> String {
+    match serde_json::from_str::<Value>(content) {
+        Ok(Value::String(s)) => s,
+        _ => content.to_owned(),
+    }
+}
+
+/// Split `text` at the cut marker `[hone: cut about {N}{MARKER_TAIL with P}`; `None` when absent.
+pub fn split_at_marker(text: &str, p: &str) -> Option<Cut> {
+    let start = text.find("[hone: cut about ")?;
+    let after = &text[start + "[hone: cut about ".len()..];
+    let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let n: u64 = digits.parse().ok()?;
+    let tail_text = MARKER_TAIL.replace("{P}", p);
+    let marker = format!("[hone: cut about {digits}{tail_text}");
+    assert!(
+        text[start..].starts_with(&marker),
+        "marker text is not exactly as specified: {:?}",
+        &text[start..(start + marker.len() + 20).min(text.len())]
+    );
+    Some(Cut {
+        head: text[..start].trim_end_matches('\n').to_owned(),
+        tail: text[start + marker.len()..]
+            .trim_start_matches('\n')
+            .to_owned(),
+        n,
+        marker,
+    })
+}
