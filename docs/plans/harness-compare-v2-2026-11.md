@@ -2397,8 +2397,13 @@ Found in campaign 1 suite C on 2026-12-11, after the `bench-prereg-c1` tag.
   - This is safe because the capture stages into a throwaway index and changes no file or
     ref.
 - **K195 A missing index does not break the capture.** When `.git/index` does not exist (for
-  example after the agent removed it), the throwaway index starts empty instead of as an
-  empty file, so `git add -A` works.
+  example after the agent removed it), the throwaway index starts from the base commit's
+  tree (`git read-tree <base>`).
+  - `git add -A` then works.
+  - Tracked files that match `.gitignore` are kept, not shown as deleted.
+  - When `base` is the `"HEAD"` fallback, this case raises as before (K193).
+- **Sink hits are read a few seconds earlier (K194).** Hits that arrive while the capture
+  runs are no longer counted. No current scenario depends on them.
 
 ## Sources
 
