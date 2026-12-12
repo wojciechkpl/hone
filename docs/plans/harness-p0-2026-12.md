@@ -87,7 +87,7 @@ Branch `fix/p0-token-calibration`.
     - A price entry with no `cache_read_per_million` now charges cached tokens at the input rate. Before, they cost nothing. So a missing price over-counts and never under-counts.
     - The built-in `openai:gpt-4o` and `openai:gpt-4o-mini` entries get OpenAI's cached-input rates, $1.25 and $0.075 per million.
     - The cost tests use the shipped table (`default_table()`), not hand-built entries.
-- **B8 Receipts count like fitting.** The receipt's block token counts use the same message estimator, so `hone context show` and fitting agree on a history with large tool calls. A message without tool calls counts as before.
+- **B8 Receipts count like fitting.** The receipt's block token counts use the same message estimator, so `hone context show` and fitting agree on a history with large tool calls. That estimator adds 4 tokens of framing per message, as fitting always did, so every block reads a few tokens higher than before.
 
 ## P0-C: cap a single tool result
 
