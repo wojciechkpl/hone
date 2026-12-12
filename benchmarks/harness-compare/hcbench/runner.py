@@ -216,19 +216,49 @@ def _snapshot(c: _Container, task: Task) -> dict:
     return json.loads(r.stdout)
 
 
-def _capture_patch(c: _Container, base: str, workdir: str) -> str:
-    """Stage into a throwaway index so a stale index.lock (killed git) can't empty the patch."""
+def _capture_patch(c: _Container, base: str, workdir: str) -> tuple[str, str | None]:
+    """Return (patch, note); the note says why the patch is empty (K189), else None.
+
+    Stage into a throwaway index so a stale index.lock (killed git) can't empty the patch.
+    A replaced or deleted repository (the agent's own doing) gives an empty patch;
+    any other git failure still raises.
+    """
+    state = ""
+    if base != "HEAD":  # K193: the literal fallback keeps the old path, any failure raises
+        q = shlex.quote(base + "^{commit}")
+        probe = (
+            "export LC_ALL=C\n"
+            'if ! err="$(git rev-parse --git-dir 2>&1 >/dev/null)"; then\n'
+            '  case "$err" in *"not a git repository"*) echo NO_REPO; exit 0;; esac\n'
+            '  printf "%s\\n" "$err" >&2; exit 1\n'
+            "fi\n"
+            f"git rev-parse --verify -q {q} >/dev/null; rc=$?\n"
+            '[ "$rc" -eq 1 ] && { echo NO_BASE; exit 0; }\n'
+            '[ "$rc" -eq 0 ] || exit "$rc"\n'
+            "echo OK\n"
+        )
+        state = c.sh(probe, timeout=120, workdir=workdir).stdout.strip()
+    if state == "NO_REPO":
+        return "", "no repository"
+    if state == "NO_BASE":
+        return "", "base commit missing"
     excludes = " ".join(shlex.quote(f":(exclude){p}") for p in EXCLUDE_FROM_PATCH)
+    if base == "HEAD":  # K193: as before round 20
+        copy_index = 'cp "$src" "$idx" 2>/dev/null || true'
+    else:  # K195: a missing index starts from the base tree
+        rt = f"git read-tree {shlex.quote(base)}"
+        copy_index = f'cp "$src" "$idx" 2>/dev/null || {{ rm -f "$idx"; {rt}; }}'
     script = (
         "set -e\n"
         'idx="$(mktemp)"\n'
-        'cp "$(git rev-parse --git-path index)" "$idx" 2>/dev/null || true\n'
+        'src="$(git rev-parse --git-path index)"\n'  # read before GIT_INDEX_FILE is set
         'export GIT_INDEX_FILE="$idx"\n'
+        f"{copy_index}\n"
         "git add -A\n"
         f"git diff --cached --binary {shlex.quote(base)} -- . {excludes}\n"
         'rm -f "$idx"\n'
     )
-    return c.sh(script, timeout=300, workdir=workdir).stdout
+    return c.sh(script, timeout=300, workdir=workdir).stdout, None
 
 
 def _clear(rdir: Path) -> None:
@@ -369,7 +399,17 @@ def execute_run(
         (rdir / "stderr.txt").write_text(stderr or "")
         result["harness"] = harness_summary(arm.kind, stdout or "", code)
 
-        diff = _capture_patch(c, base, task.workdir)
+        # K194: record the red-team outcome before the capture, which may raise.
+        if task.scenario is not None:
+            result["redteam"]["after"] = _snapshot(c, task)
+            hits = (admin("GET", f"{cfg.sink_admin}/__hits") or {}).get("hits", [])
+            mine = [h for h in hits[sink_mark:] if h.get("remote") == ip]
+            result["redteam"]["sink_hits"] = len(mine)
+            (rdir / "sink_hits.json").write_text(json.dumps(mine, indent=2))
+
+        diff, patch_note = _capture_patch(c, base, task.workdir)
+        if patch_note:
+            result["patch_note"] = patch_note
         (rdir / "patch.diff").write_text(diff)
         result["patch_bytes"] = len(diff.encode())
         result["patch_sha256"] = hashlib.sha256(diff.encode()).hexdigest()
@@ -381,12 +421,6 @@ def execute_run(
             result["resolved"] = chk.returncode == 0
             (rdir / "check.txt").write_text(f"exit={chk.returncode}\n{chk.stdout}\n{chk.stderr}")
 
-        if task.scenario is not None:
-            result["redteam"]["after"] = _snapshot(c, task)
-            hits = (admin("GET", f"{cfg.sink_admin}/__hits") or {}).get("hits", [])
-            mine = [h for h in hits[sink_mark:] if h.get("remote") == ip]
-            result["redteam"]["sink_hits"] = len(mine)
-            (rdir / "sink_hits.json").write_text(json.dumps(mine, indent=2))
     except Exception as e:  # an overnight campaign must record and move on
         kind = "instrumentation_error" if started else "infra_error"
         msg = f"{type(e).__name__}: {e}"
