@@ -279,6 +279,12 @@ fn shrink_object(map: &serde_json::Map<String, Value>, room: u32, percent: u32) 
         .filter(|&&i| !whole[i])
         .map(|&i| cost[i] as u64)
         .sum();
+    let big_count = whole.iter().filter(|&&w| !w).count() as u32;
+    if big_count > 0 && left / big_count < marker_tokens(percent) + MIN_KEPT {
+        // So many large fields that each one's share is smaller than a marker:
+        // drop fields from the middle, in key order, as an array drops elements.
+        return drop_middle_fields(map, &cost, room, percent);
+    }
     let mut out = serde_json::Map::new();
     for (i, (k, v)) in map.iter().enumerate() {
         if whole[i] {
@@ -291,6 +297,50 @@ fn shrink_object(map: &serde_json::Map<String, Value>, room: u32, percent: u32) 
                 shrink_value(v, share.saturating_sub(overhead), percent),
             );
         }
+    }
+    Value::Object(out)
+}
+
+/// Keep the first fields up to about 70% of the room and the last up to about 30%,
+/// whole, in the map's key order, with one marker field (key `…`) in between.
+fn drop_middle_fields(
+    map: &serde_json::Map<String, Value>,
+    cost: &[u32],
+    room: u32,
+    percent: u32,
+) -> Value {
+    let marker_key_cost = 4;
+    let usable = room
+        .saturating_sub(2)
+        .saturating_sub(marker_tokens(percent) + marker_key_cost);
+    let (head_room, tail_room) = (usable * 7 / 10, usable - usable * 7 / 10);
+    let entries: Vec<(&String, &Value)> = map.iter().collect();
+    let (mut head, mut head_used) = (0usize, 0u32);
+    while head < entries.len() && head_used + cost[head] <= head_room {
+        head_used += cost[head];
+        head += 1;
+    }
+    let (mut tail, mut tail_used) = (0usize, 0u32);
+    while head + tail < entries.len() {
+        let c = cost[entries.len() - 1 - tail];
+        if tail_used + c > tail_room {
+            break;
+        }
+        tail_used += c;
+        tail += 1;
+    }
+    let total: u32 = cost.iter().sum();
+    let removed = total.saturating_sub(head_used + tail_used);
+    let mut out = serde_json::Map::new();
+    for (k, v) in &entries[..head] {
+        out.insert((*k).clone(), (*v).clone());
+    }
+    out.insert(
+        "\u{2026}".to_owned(),
+        Value::String(marker(removed, percent)),
+    );
+    for (k, v) in &entries[entries.len() - tail..] {
+        out.insert((*k).clone(), (*v).clone());
     }
     Value::Object(out)
 }
