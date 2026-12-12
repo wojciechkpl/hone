@@ -102,18 +102,27 @@ Branch `fix/p0-tool-result-cap`, stacked on P0-B.
   - a result is cut when its Hone estimate is over `cap`. The ratio is applied once, through the budget.
   - The cap is computed when the result is added, from the ratio known then. A later rise in the ratio doesn't re-cut results already in the history; fitting handles that.
 - **C2 The cut:**
-  - **What is kept:** the first part of the result, up to about 70% of the cap, and the last part, up to about 30%. Cuts fall on line boundaries when one exists within 200 characters, and always on UTF-8 character boundaries.
+  - **What is kept:** the first part of the result, up to about 70% of the cap, and the last part, up to about 30%. Room for the marker is reserved inside the cap, so a cut result never goes over it. Cuts fall on line boundaries when one exists within 200 bytes, and always on UTF-8 character boundaries.
   - **The marker** between the two parts:
-    `[hone: cut about {N} tokens from the middle of this tool result; it was larger than {P}% of the context window. Ask for less: read_file with an offset and limit, or filter command output with grep, head or tail.]`
+    `[hone: cut about {N} tokens from the middle of this tool result; it was larger than {P}% of the context budget. Ask for less: read_file with an offset and limit, grep for what you need, or filter command output with grep, head or tail.]`
   - **JSON results** (for example the shell's `{"stdout", "stderr", "exit_code"}`): only the longest string values are cut, in place, so the result stays valid JSON. Each cut string carries the marker.
+  - **Arrays.** When cutting strings can't bring a JSON result under the cap (for example `glob`'s `{"files": [...]}` with thousands of short paths, `grep`'s matches, or an MCP list), elements are dropped from the middle of the largest array. Its first elements, up to about 70% of the cap, and its last, up to about 30%, are kept, with one marker string element in between. The result stays valid JSON.
+  - **Last resort.** If it is still over the cap, the serialized text is cut as plain text with the marker.
+  - **Cut or not is decided by the cap, never by content.** A result whose text happens to contain the marker text, for example a file of Hone's own source or a saved session, is cut like any other, and it isn't counted as cut unless Hone cut it.
 - **C3 Ordering:**
   - redaction runs before the cut, and the redaction note stays;
-  - the cut applies to every tool result, whether built-in, MCP, `memory_write` or error, in both the parallel and the sequential dispatch path.
+  - the cut applies to every tool result, whether built-in, MCP, `memory_write` or error, in both the parallel and the sequential dispatch path;
+  - one tool message never goes over the cap. When a guard note or auto-read is appended to a call's own result, the combined text is capped.
+  - Tool messages loaded through `LoadHistory`, for example from sessions saved before this change, are capped as they are loaded.
+  - The orchestrator's merge prompt is not a tool result and stays out of scope; the PR body says so.
 - **C4 Configuration:**
   - `[context] tool_result_max_share`, default `0.25`, allowed range `0.05` to `0.9`;
   - a project file can only lower it;
   - it is shown in `hone strategies` with its origin, and it is part of `hone eval`'s strategy ids, like `calibrate_tokens`.
-- **C5 It is visible.** Each cut logs `tracing::info!` with the tool name and the tokens before and after. `ContextReceipt` gains `tool_results_cut: u32` (serde default `0`) for the request that carried the cut results.
+- **C5 It is visible.**
+  - Each cut logs `tracing::info!` with the tool name and the tokens before and after.
+  - `ContextReceipt` gains `tool_results_cut: u32` (serde default `0`): the number of tool messages in that request that Hone cut.
+  - The count is tracked per stored message, so a provider that reuses tool-call ids (Ollama's `call_{name}`) doesn't make later uncut results count. A history dedup pointer to a cut result counts as cut.
 
 ## Not in P0
 
