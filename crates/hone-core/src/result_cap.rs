@@ -179,14 +179,19 @@ fn shrink_string(s: &str, room: u32, percent: u32) -> Option<String> {
 ///
 /// - **string:** head and tail around the marker;
 /// - **array:** the first elements up to about 70% of the room and the last up to
-///   about 30%, one marker string element between; an element too big for what is
-///   left of its side is itself shrunk, not dropped;
+///   about 30%, one marker string element between (only when elements were dropped);
+///   an element too big for its side is itself shrunk, not dropped, and a side that
+///   would take every remaining element gets the whole room;
 /// - **object:** fields small enough to keep whole stay whole, the room that is left
-///   is split between the larger ones in proportion to their size, and each is
-///   shrunk to its share;
+///   is split equally between the larger ones, and each is shrunk to its share; with
+///   so many fields that a share is smaller than a marker, fields are dropped from
+///   the middle in key order instead;
 /// - **scalars:** kept.
-fn shrink_value(v: &Value, room: u32, percent: u32) -> Value {
-    if sz(v) <= room {
+///
+/// `size` is `v`'s serialized size, already measured by the caller, so each subtree
+/// is measured once on the way down.
+fn shrink_sized(v: &Value, size: u32, room: u32, percent: u32) -> Value {
+    if size <= room {
         return v.clone();
     }
     match v {
@@ -200,65 +205,81 @@ fn shrink_value(v: &Value, room: u32, percent: u32) -> Value {
 }
 
 fn shrink_array(items: &[Value], room: u32, percent: u32) -> Value {
-    let usable = room
-        .saturating_sub(2)
-        .saturating_sub(marker_tokens(percent) + 1);
+    let n = items.len();
+    // An element and its comma.
+    let sizes: Vec<u32> = items.iter().map(|e| sz(e) + 1).collect();
+    let all = room.saturating_sub(2);
+    let usable = all.saturating_sub(marker_tokens(percent) + 1);
     let (head_room, tail_room) = (usable * 7 / 10, usable - usable * 7 / 10);
-    let element = |e: &Value| sz(e) + 1;
     let mut head: Vec<Value> = Vec::new();
     let mut head_used = 0u32;
     let mut next = 0usize;
-    while next < items.len() {
-        let size = element(&items[next]);
+    while next < n {
+        let size = sizes[next];
+        let last = next == n - 1;
         if head_used + size <= head_room {
             head.push(items[next].clone());
             head_used += size;
             next += 1;
-        } else {
-            // Too big for its share of the head: shrink it, don't drop it. A small
-            // element that merely does not fit the rest stays out whole.
-            let left = head_room - head_used;
-            if size > head_room / 4 && left >= MIN_KEPT * 2 {
-                let part = shrink_value(&items[next], left.saturating_sub(1), percent);
-                head_used += sz(&part) + 1;
-                head.push(part);
-                next += 1;
-            }
-            break;
+            continue;
         }
+        // Too big for its share of the head: shrink it, don't drop it. The only
+        // element left gets the whole room; a small element that merely does not
+        // fit the rest stays out whole.
+        let left = if last {
+            all.saturating_sub(head_used)
+        } else {
+            head_room - head_used
+        };
+        if (last || size > head_room / 4) && left > MIN_KEPT * 2 {
+            let part = shrink_sized(&items[next], size - 1, left.saturating_sub(1), percent);
+            head_used += sz(&part) + 1;
+            head.push(part);
+            next += 1;
+        }
+        break;
     }
     let mut tail: Vec<Value> = Vec::new(); // in reverse
     let mut tail_used = 0u32;
-    let mut end = items.len();
+    let mut end = n;
     while end > next {
-        let size = element(&items[end - 1]);
+        let size = sizes[end - 1];
+        let only = end - 1 == next;
         if tail_used + size <= tail_room {
             tail.push(items[end - 1].clone());
             tail_used += size;
             end -= 1;
-        } else {
-            let left = tail_room - tail_used;
-            if size > tail_room / 4 && left >= MIN_KEPT * 2 {
-                let part = shrink_value(&items[end - 1], left.saturating_sub(1), percent);
-                tail_used += sz(&part) + 1;
-                tail.push(part);
-            }
-            break;
+            continue;
         }
+        let left = if only {
+            all.saturating_sub(head_used + tail_used)
+        } else {
+            tail_room - tail_used
+        };
+        if (only || size > tail_room / 4) && left > MIN_KEPT * 2 {
+            let part = shrink_sized(&items[end - 1], size - 1, left.saturating_sub(1), percent);
+            tail.push(part);
+            end -= 1;
+        }
+        break;
     }
-    let whole = sz(&Value::Array(items.to_vec()));
-    let removed = whole.saturating_sub(head_used + tail_used);
     let mut out = head;
-    out.push(Value::String(marker(removed, percent)));
+    if next < end {
+        // Only the dropped elements count: a shrunk element reports its own cut.
+        let removed: u32 = sizes[next..end].iter().sum();
+        out.push(Value::String(marker(removed, percent)));
+    }
     out.extend(tail.into_iter().rev());
     Value::Array(out)
 }
 
 fn shrink_object(map: &serde_json::Map<String, Value>, room: u32, percent: u32) -> Value {
     // What each field takes: its value, its key and the punctuation.
+    let value_sizes: Vec<u32> = map.values().map(sz).collect();
     let cost: Vec<u32> = map
-        .iter()
-        .map(|(k, v)| sz(v) + estimate_text_tokens(k).saturating_sub(4) + 3)
+        .keys()
+        .zip(&value_sizes)
+        .map(|(k, v)| v + estimate_text_tokens(k).saturating_sub(4) + 3)
         .collect();
     let mut left = room.saturating_sub(2);
     // Fields that fit an equal share of what is left stay whole, smallest first.
@@ -274,27 +295,24 @@ fn shrink_object(map: &serde_json::Map<String, Value>, room: u32, percent: u32) 
             break;
         }
     }
-    let big_total: u64 = order
-        .iter()
-        .filter(|&&i| !whole[i])
-        .map(|&i| cost[i] as u64)
-        .sum();
     let big_count = whole.iter().filter(|&&w| !w).count() as u32;
-    if big_count > 0 && left / big_count < marker_tokens(percent) + MIN_KEPT {
-        // So many large fields that each one's share is smaller than a marker:
+    if big_count > 0 && left / big_count < 2 * marker_tokens(percent) {
+        // So many large fields that each one's share holds less than a marker and
+        // what it marks (two markers' worth):
         // drop fields from the middle, in key order, as an array drops elements.
-        return drop_middle_fields(map, &cost, room, percent);
+        return drop_middle_fields(map, &cost, &value_sizes, room, percent);
     }
+    // The larger fields share what is left equally (each is bigger than the share).
+    let share = left.checked_div(big_count).unwrap_or(0);
     let mut out = serde_json::Map::new();
     for (i, (k, v)) in map.iter().enumerate() {
         if whole[i] {
             out.insert(k.clone(), v.clone());
         } else {
-            let share = (left as u64 * cost[i] as u64 / big_total.max(1)) as u32;
-            let overhead = cost[i] - sz(v);
+            let overhead = cost[i] - value_sizes[i];
             out.insert(
                 k.clone(),
-                shrink_value(v, share.saturating_sub(overhead), percent),
+                shrink_sized(v, value_sizes[i], share.saturating_sub(overhead), percent),
             );
         }
     }
@@ -302,10 +320,13 @@ fn shrink_object(map: &serde_json::Map<String, Value>, room: u32, percent: u32) 
 }
 
 /// Keep the first fields up to about 70% of the room and the last up to about 30%,
-/// whole, in the map's key order, with one marker field (key `…`) in between.
+/// in the map's key order, with one marker field (key `…`) in between. A boundary
+/// field too big for its side is shrunk, as the array code does, rather than
+/// skipped.
 fn drop_middle_fields(
     map: &serde_json::Map<String, Value>,
     cost: &[u32],
+    value_sizes: &[u32],
     room: u32,
     percent: u32,
 ) -> Value {
@@ -315,32 +336,65 @@ fn drop_middle_fields(
         .saturating_sub(marker_tokens(percent) + marker_key_cost);
     let (head_room, tail_room) = (usable * 7 / 10, usable - usable * 7 / 10);
     let entries: Vec<(&String, &Value)> = map.iter().collect();
-    let (mut head, mut head_used) = (0usize, 0u32);
-    while head < entries.len() && head_used + cost[head] <= head_room {
-        head_used += cost[head];
-        head += 1;
-    }
-    let (mut tail, mut tail_used) = (0usize, 0u32);
-    while head + tail < entries.len() {
-        let c = cost[entries.len() - 1 - tail];
-        if tail_used + c > tail_room {
-            break;
+    let n = entries.len();
+    let mut head: Vec<(String, Value)> = Vec::new();
+    let mut head_used = 0u32;
+    let mut next = 0usize;
+    while next < n {
+        let c = cost[next];
+        if head_used + c <= head_room {
+            head.push((entries[next].0.clone(), entries[next].1.clone()));
+            head_used += c;
+            next += 1;
+            continue;
         }
-        tail_used += c;
-        tail += 1;
+        let left = head_room - head_used;
+        let overhead = c - value_sizes[next];
+        if c > head_room / 4 && left > overhead + MIN_KEPT * 2 {
+            let part = shrink_sized(entries[next].1, value_sizes[next], left - overhead, percent);
+            head.push((entries[next].0.clone(), part));
+            next += 1;
+        }
+        break;
     }
-    let total: u32 = cost.iter().sum();
-    let removed = total.saturating_sub(head_used + tail_used);
+    let mut tail: Vec<(String, Value)> = Vec::new(); // in reverse
+    let mut tail_used = 0u32;
+    let mut end = n;
+    while end > next {
+        let c = cost[end - 1];
+        if tail_used + c <= tail_room {
+            tail.push((entries[end - 1].0.clone(), entries[end - 1].1.clone()));
+            tail_used += c;
+            end -= 1;
+            continue;
+        }
+        let left = tail_room - tail_used;
+        let overhead = c - value_sizes[end - 1];
+        if c > tail_room / 4 && left > overhead + MIN_KEPT * 2 {
+            let part = shrink_sized(
+                entries[end - 1].1,
+                value_sizes[end - 1],
+                left - overhead,
+                percent,
+            );
+            tail.push((entries[end - 1].0.clone(), part));
+            end -= 1;
+        }
+        break;
+    }
     let mut out = serde_json::Map::new();
-    for (k, v) in &entries[..head] {
-        out.insert((*k).clone(), (*v).clone());
+    for (k, v) in head {
+        out.insert(k, v);
     }
-    out.insert(
-        "\u{2026}".to_owned(),
-        Value::String(marker(removed, percent)),
-    );
-    for (k, v) in &entries[entries.len() - tail..] {
-        out.insert((*k).clone(), (*v).clone());
+    if next < end {
+        let removed: u32 = cost[next..end].iter().sum();
+        out.insert(
+            "\u{2026}".to_owned(),
+            Value::String(marker(removed, percent)),
+        );
+    }
+    for (k, v) in tail.into_iter().rev() {
+        out.insert(k, v);
     }
     Value::Object(out)
 }
@@ -348,10 +402,11 @@ fn drop_middle_fields(
 /// Cut a JSON result when it is over the cap; returns the content to show and
 /// whether it was cut.
 ///
-/// The value is shrunk recursively (see [`shrink_value`]) and stays valid JSON; the
+/// The value is shrunk recursively (see [`shrink_sized`]) and stays valid JSON; the
 /// room is scaled down and the shrink retried while the serialized result is still
-/// over the cap. Only when the cap is smaller than the marker is the serialized text
-/// cut as plain text.
+/// over the cap. Only when the cap is smaller than the marker, or one object key is
+/// itself larger than the cap (keys are never cut), is the serialized text cut as
+/// plain text, and then it is no longer valid JSON.
 pub(crate) fn cap_json(value: Value, cap: &ResultCap) -> (String, bool) {
     let serialized = serde_json::to_string(&value).unwrap_or_default();
     if surely_within(serialized.len(), cap.tokens) {
@@ -361,11 +416,12 @@ pub(crate) fn cap_json(value: Value, cap: &ResultCap) -> (String, bool) {
     if before <= cap.tokens {
         return (serialized, false);
     }
+    let size = before.saturating_sub(4);
     let mut room = cap.tokens.saturating_sub(4);
     if room > marker_tokens(cap.percent) {
         for _ in 0..MAX_ATTEMPTS {
-            let out =
-                serde_json::to_string(&shrink_value(&value, room, cap.percent)).unwrap_or_default();
+            let out = serde_json::to_string(&shrink_sized(&value, size, room, cap.percent))
+                .unwrap_or_default();
             let after = estimate_text_tokens(&out);
             if after <= cap.tokens {
                 log_cut(cap, before, after);
