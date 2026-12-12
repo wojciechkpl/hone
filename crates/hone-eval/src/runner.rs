@@ -716,6 +716,7 @@ fn strategy_ids(sel: &StrategySelection) -> Vec<Value> {
             "phase": sel.graduated_phase.value,
             "budget_ratio": sel.budget_ratio.value,
             "calibrate_tokens": sel.calibrate_tokens.value,
+            "tool_result_max_share": sel.tool_result_max_share.value,
         }),
     ));
     out.push(id(

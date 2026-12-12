@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
   - **JSON results** (the shell's `stdout` / `stderr` / `exit_code`, MCP results): only the longest string values are cut, in place, so the result stays valid JSON.
   - **Every result:** built-in, MCP, `memory_write` and error results, in the parallel and the sequential path. Secret redaction runs first and its note stays.
   - **Visible:** each cut logs at info level (tool, tokens before and after); each context receipt has a new `tool_results_cut` (the number of cut results the request carries, `0` in older receipts); `hone strategies` shows the share and what set it.
+  - **`hone eval`:** `tool_result_max_share` is part of the compactor strategy id, so every eval compactor id (and its `params_sha256`) changes again from reports made before this change.
   - **A project file can only lower the share**; a higher value is ignored with a warning naming the file.
   - Results are cut, not saved: the cut part is gone, the model has to ask for less.
 
