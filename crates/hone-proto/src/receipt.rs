@@ -133,6 +133,11 @@ pub struct ContextReceipt {
     /// cl100k estimates. `1.0` in receipts written before calibration existed.
     #[serde(default = "default_token_ratio")]
     pub token_ratio: f32,
+    /// How many tool-result messages in this request were cut to the tool-result
+    /// cap (`[context] tool_result_max_share`); they count for as long as they stay
+    /// in the history. `0` in receipts written before the cap existed.
+    #[serde(default)]
+    pub tool_results_cut: u32,
 }
 
 fn default_token_ratio() -> f32 {

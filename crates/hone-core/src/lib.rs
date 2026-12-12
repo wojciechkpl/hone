@@ -36,6 +36,7 @@ pub mod queue_client;
 pub mod ralph_loop;
 pub mod rbac;
 pub mod recovery;
+mod result_cap;
 pub mod relevance;
 pub mod retry;
 pub mod reviewer;

@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Changed: one tool result can no longer fill the context
+
+- **Before:** a tool result went into the context whole. One `read_file` of 172,415 characters overflowed a 65,536-token server window (vLLM answered 400), and shell output was not capped at all.
+- **Now:** a tool result larger than a share of the request budget is cut before it is stored. The cap is `[context] tool_result_max_share` (default 0.25, allowed 0.05 to 0.9) times the budget requests are fitted to, in Hone's own token estimate; the budget already includes the calibration ratio, so a model that counts 1.6 times more than Hone gets a cap 1.6 times smaller. The cap is computed when the result is added; a ratio learned later does not re-cut results already in the history.
+  - **What is kept:** about 70% of the cap from the start of the result and about 30% from its end, cut at a line break when one is within 200 characters, always at a character boundary, with `[hone: cut about N tokens from the middle of this tool result; it was larger than P% of the context window. Ask for less: read_file with an offset and limit, or filter command output with grep, head or tail.]` between them.
+  - **JSON results** (the shell's `stdout` / `stderr` / `exit_code`, MCP results): only the longest string values are cut, in place, so the result stays valid JSON.
+  - **Every result:** built-in, MCP, `memory_write` and error results, in the parallel and the sequential path. Secret redaction runs first and its note stays.
+  - **Visible:** each cut logs at info level (tool, tokens before and after); each context receipt has a new `tool_results_cut` (the number of cut results the request carries, `0` in older receipts); `hone strategies` shows the share and what set it.
+  - **A project file can only lower the share**; a higher value is ignored with a warning naming the file.
+  - Results are cut, not saved: the cut part is gone, the model has to ask for less.
+
 ### Fixed: OpenAI cached prompt tokens were priced wrongly
 
 - **Before:** the OpenAI adapter reported the whole `prompt_tokens` as input tokens and the cached part of it as cache-read tokens too. The built-in `openai:` prices had no cache-read rate, so cached tokens were charged once, at the full input rate, and the cache discount was missed. Only with a `[pricing."openai:..."]` entry of your own that set `cache_read_per_million` were they charged twice (full input rate plus the cache rate). Session cost, `[budget] session_limit_usd` and `honed` spend were over-counted either way.

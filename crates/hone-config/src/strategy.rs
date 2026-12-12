@@ -30,6 +30,8 @@ pub struct ContextTable {
     pub budget_ratio: Option<f32>,
     /// Learn a per-model token ratio from reported prompt tokens (default on).
     pub calibrate_tokens: Option<bool>,
+    /// Largest share of the request budget one tool result may take (0.05-0.9, default 0.25).
+    pub tool_result_max_share: Option<f32>,
     /// `[context.skeleton]`.
     pub skeleton: Option<SkeletonTable>,
     /// `[context.graduated]`.
@@ -139,6 +141,9 @@ pub const DEFAULT_FIXED_OVERLAP: usize = 5;
 /// The default `[context.env-snapshot] timeout_secs`.
 pub const DEFAULT_ENV_TIMEOUT_SECS: u64 = 15;
 /// The accepted range of `[context.env-snapshot] timeout_secs`.
+/// `[context] tool_result_max_share`: default and allowed range.
+pub const DEFAULT_TOOL_RESULT_SHARE: f32 = 0.25;
+pub const TOOL_RESULT_SHARE_RANGE: std::ops::RangeInclusive<f32> = 0.05..=0.9;
 pub const ENV_TIMEOUT_RANGE: std::ops::RangeInclusive<u64> = 1..=60;
 /// Valid `[context.skeleton] use` names.
 pub const SKELETON_NAMES: &[&str] = &[
@@ -259,6 +264,8 @@ pub struct StrategySelection {
     pub budget_cap: Chosen<Option<f32>>,
     /// `[context] calibrate_tokens`: learn a per-model token ratio (default on).
     pub calibrate_tokens: Chosen<bool>,
+    /// `[context] tool_result_max_share`: the cap on one tool result, as a share of the budget.
+    pub tool_result_max_share: Chosen<f32>,
     pub recaller: Chosen<String>,
     pub top_k: Chosen<usize>,
     /// `[memory] max_tokens`.
@@ -349,6 +356,15 @@ fn validate(layer: &ConfigLayer, trusted: bool) -> Result<(), ConfigError> {
                     format!("context.budget_ratio = {r} must be above 0 and at most 1"),
                 ));
             }
+        }
+        if let Some(r) = c
+            .tool_result_max_share
+            .filter(|r| !TOOL_RESULT_SHARE_RANGE.contains(r))
+        {
+            return Err(invalid(
+                path,
+                format!("context.tool_result_max_share = {r} must be between 0.05 and 0.9"),
+            ));
         }
         if let Some(u) = c.skeleton.as_ref().and_then(|s| s.use_.as_deref()) {
             if canonical_skeleton(u).is_none() {
@@ -514,6 +530,7 @@ impl StrategySelection {
             budget_ratio: Chosen::default_of(None),
             budget_cap: Chosen::default_of(None),
             calibrate_tokens: Chosen::default_of(true),
+            tool_result_max_share: Chosen::default_of(DEFAULT_TOOL_RESULT_SHARE),
             recaller: Chosen::default_of("bm25".to_owned()),
             top_k: Chosen::default_of(DEFAULT_TOP_K),
             exclude_kinds: Chosen::default_of(vec!["outcome".to_owned()]),
@@ -582,6 +599,12 @@ impl StrategySelection {
             if let Some(b) = c.calibrate_tokens {
                 self.calibrate_tokens = Chosen {
                     value: b,
+                    origin: origin(),
+                };
+            }
+            if let Some(r) = c.tool_result_max_share {
+                self.tool_result_max_share = Chosen {
+                    value: r,
                     origin: origin(),
                 };
             }
@@ -747,6 +770,19 @@ impl StrategySelection {
                     None => warnings.push(format!(
                         "context.budget_ratio = {r} is higher than any model's default; ignored (a project file can only lower the budget)"
                     )),
+                }
+            }
+            if let Some(r) = c.tool_result_max_share {
+                let cur = self.tool_result_max_share.value;
+                if r < cur {
+                    self.tool_result_max_share = Chosen {
+                        value: r,
+                        origin: origin(),
+                    };
+                } else if r > cur {
+                    warnings.push(format!(
+                        "context.tool_result_max_share = {r} is higher than the current limit; ignored (a project file can only lower it)"
+                    ));
                 }
             }
             if let Some(b) = c.calibrate_tokens {

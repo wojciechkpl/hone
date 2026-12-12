@@ -327,6 +327,7 @@ pub(crate) fn build_receipt(
         history_len,
         history_root,
         token_ratio: 1.0,
+        tool_results_cut: 0,
     }
 }
 
