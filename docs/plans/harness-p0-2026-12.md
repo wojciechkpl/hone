@@ -83,6 +83,11 @@ Branch `fix/p0-token-calibration`.
   - **The bug:** the OpenAI adapter put the full `prompt_tokens` in `input` and the cached part of it in `cache_read` too. Calibration counted cached tokens twice, which on a warm cache sent the ratio to the 2.0 clamp. Pricing charged them twice as well: once at the input rate and once at the cache-read rate.
   - **Now:** `input = prompt_tokens − cached_tokens` and `cache_read = cached_tokens`.
   - **Ollama:** it reports `prompt_eval_count` without KV-cache hits, so it under-reports. Calibration then sees ratios below 1.0 and ignores them, which is safe but means it rarely engages on Ollama. The CHANGELOG says so.
+  - **Pricing must not under-count after the change.**
+    - A price entry with no `cache_read_per_million` now charges cached tokens at the input rate. Before, they cost nothing. So a missing price over-counts and never under-counts.
+    - The built-in `openai:gpt-4o` and `openai:gpt-4o-mini` entries get OpenAI's cached-input rates, $1.25 and $0.075 per million.
+    - The cost tests use the shipped table (`default_table()`), not hand-built entries.
+- **B8 Receipts count like fitting.** The receipt's block token counts use the same message estimator, so `hone context show` and fitting agree on a history with large tool calls. A message without tool calls counts as before.
 
 ## P0-C: cap a single tool result
 
