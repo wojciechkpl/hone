@@ -97,9 +97,10 @@ Branch `fix/p0-tool-result-cap`, stacked on P0-B.
 - **Fix.** The one place a tool result becomes a model message (`tool_result_message` in `agent.rs`) cuts any result larger than a share of the context budget. It keeps the head and the tail and says how to ask for less.
 
 - **C1 The cap:**
-  - `cap = floor(tool_result_max_share × effective context budget)`, in tokens;
-  - the effective budget is the one fitting uses, after P0-B's ratio;
-  - a result is cut when `estimated tokens × ratio > cap`.
+  - `cap = floor(tool_result_max_share × request budget)`, in Hone's own (`cl100k`) tokens;
+  - the request budget is the one fitting uses, which already divides by P0-B's ratio (the largest across the model and its fallbacks);
+  - a result is cut when its Hone estimate is over `cap`. The ratio is applied once, through the budget.
+  - The cap is computed when the result is added, from the ratio known then. A later rise in the ratio doesn't re-cut results already in the history; fitting handles that.
 - **C2 The cut:**
   - **What is kept:** the first part of the result, up to about 70% of the cap, and the last part, up to about 30%. Cuts fall on line boundaries when one exists within 200 characters, and always on UTF-8 character boundaries.
   - **The marker** between the two parts:
