@@ -14,6 +14,11 @@ mod receipts_support;
 
 use std::sync::Once;
 
+use std::sync::Arc;
+
+use hone_config::strategy::{Flags, StrategySelection};
+use hone_core::Agent;
+use hone_core::strategy::{StrategyDeps, StrategyRegistry};
 use hone_proto::{AgentEvent, ContextReceipt, Message, SourceRef, message_sha256};
 use receipts_support::*;
 use serde_json::json;
@@ -33,6 +38,30 @@ fn init() {
             std::env::set_var("HONE_PHASE_COMPACTION", "1");
         };
     });
+}
+
+/// Like `rig`, with `tool_result_max_share` 0.9: these tests need ONE huge result to overshoot
+/// the 2048-token budget, which the default P0-C cap (a quarter of the budget) would prevent.
+fn rig_uncapped(rounds: Vec<Vec<hone_proto::ToolCallRequest>>) -> Rig {
+    let mut sel = StrategySelection::from_sources(
+        None,
+        None,
+        &|_: &str| None,
+        &Flags {
+            no_inject: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    sel.tool_result_max_share.value = 0.9;
+    let strategies = Arc::new(
+        StrategyRegistry::with_builtins()
+            .build(&sel, &StrategyDeps::default())
+            .unwrap(),
+    );
+    let provider = Script::new(rounds);
+    let agent = Agent::new(config(provider.clone(), Opts::default())).with_strategies(strategies);
+    Rig { provider, agent }
 }
 
 fn receipts(events: &[AgentEvent]) -> Vec<ContextReceipt> {
@@ -148,7 +177,7 @@ async fn test_cr8_trimming_should_be_recorded_as_a_drop_oldest_step() {
         "read_file",
         json!({ "tag": "big", "reps": 700 }),
     )]);
-    let mut r = rig(rounds, Opts::default());
+    let mut r = rig_uncapped(rounds);
 
     let rs = receipts(&r.turn("read a lot").await);
 
@@ -177,7 +206,7 @@ async fn test_cr1_context_emergency_call_should_still_get_a_receipt_with_no_tool
         "read_file",
         json!({ "tag": "big", "reps": 700 }),
     )]);
-    let mut r = rig(rounds, Opts::default());
+    let mut r = rig_uncapped(rounds);
 
     let rs = receipts(&r.turn("read a lot").await);
 
@@ -285,7 +314,7 @@ async fn test_cr17_a_second_drop_pass_should_log_the_marker_it_replaces() {
     rounds.push(vec![]); // turn 1: the emergency call answers with text
     rounds.extend((1..=3).map(|i| vec![read(&format!("b{i}"))]));
     rounds.push(big_round("big2"));
-    let mut r = rig(rounds, Opts::default());
+    let mut r = rig_uncapped(rounds);
 
     let mut rs = receipts(&r.turn("read a lot").await);
     rs.extend(receipts(&r.turn("and again").await));
@@ -330,7 +359,7 @@ async fn test_cr17_refs_within_one_drop_pass_should_have_distinct_pre_pass_indic
     init();
     let mut rounds: Vec<_> = (1..=5).map(|i| vec![read(&format!("s{i}"))]).collect();
     rounds.push(big_round("big"));
-    let mut r = rig(rounds, Opts::default());
+    let mut r = rig_uncapped(rounds);
 
     let rs = receipts(&r.turn("read a lot").await);
 

@@ -186,7 +186,12 @@ async fn test_c2_a_json_result_should_have_only_its_longest_strings_cut_and_stay
     assert_eq!(v["stderr"], "warning: something small");
     let cut =
         split_at_marker(v["stdout"].as_str().unwrap(), "25").expect("stdout carries the marker");
-    assert!(stdout.starts_with(&cut.head) && stdout.ends_with(cut.tail.trim_end_matches('\n')));
+    assert!(stdout.starts_with(&cut.head));
+    assert!(
+        stdout
+            .trim_end_matches('\n')
+            .ends_with(cut.tail.trim_end_matches('\n'))
+    );
     assert!(
         estimate_text_tokens(&content) <= CAP + 300,
         "cut to about the cap"

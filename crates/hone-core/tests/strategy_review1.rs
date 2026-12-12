@@ -31,8 +31,24 @@ fn no_inject() -> Flags {
 fn resolve(user: Option<&str>, project: Option<&str>) -> Arc<ResolvedStrategies> {
     let u = user.map(|t| ConfigLayer::from_toml(USER, t).unwrap());
     let p = project.map(|t| ConfigLayer::from_toml(PROJECT, t).unwrap());
-    let sel =
+    resolve_with(u, p, false)
+}
+
+/// The S11 tests are about the budget only. They overshoot it with several results each under
+/// the P0-C cap, so older results must not be compressed away: they use the trim-only compactor
+/// (it still trims and still has the emergency check).
+fn resolve_budget(user: Option<&str>, project: Option<&str>) -> Arc<ResolvedStrategies> {
+    let u = user.map(|t| ConfigLayer::from_toml(USER, t).unwrap());
+    let p = project.map(|t| ConfigLayer::from_toml(PROJECT, t).unwrap());
+    resolve_with(u, p, true)
+}
+
+fn resolve_with(u: Option<ConfigLayer>, p: Option<ConfigLayer>, trim_only: bool) -> Arc<ResolvedStrategies> {
+    let mut sel =
         StrategySelection::from_sources(u.as_ref(), p.as_ref(), &|_| None, &no_inject()).unwrap();
+    if trim_only {
+        sel.compactor.value = "trim-only".to_owned();
+    }
     Arc::new(
         StrategyRegistry::with_builtins()
             .build(&sel, &StrategyDeps::default())
@@ -61,40 +77,44 @@ async fn run_agent(
 /// Tools offered on the last request after one huge read (~70k tokens): the model
 /// `mock:test` has a 128k window and a default ratio of 0.5 (64k budget), so a
 /// 0.5 budget forces the emergency call (no tools) and a 0.6 budget (76.8k) does not.
-async fn last_request_tools(s: Arc<ResolvedStrategies>, reps: u64) -> usize {
-    let (_, provider, _) = run_agent(
-        s,
-        vec![vec![call(
-            "big",
-            "read_file",
-            json!({ "tag": "big", "reps": reps }),
-        )]],
-        "read it",
-    )
-    .await;
+async fn last_request_tools(s: Arc<ResolvedStrategies>, parts: u64, reps: u64) -> usize {
+    // P0-C caps one result at a quarter of the budget, so one huge read no longer overshoots.
+    // The read is `parts` results of `reps` repetitions each (all under the cap); the stored
+    // history is trimmed to the budget as results arrive, so the sizes are chosen so that what
+    // is left is over 95% of the budget exactly when the old single read was.
+    let rounds = (0..parts)
+        .map(|i| {
+            vec![call(
+                &format!("big{i}"),
+                "read_file",
+                json!({ "tag": format!("big{i}"), "reps": reps }),
+            )]
+        })
+        .collect();
+    let (_, provider, _) = run_agent(s, rounds, "read it").await;
     provider.request(provider.request_count() - 1).tools.len()
 }
 
 #[tokio::test]
 async fn test_s11_a_project_ratio_above_the_model_default_should_not_raise_the_budget() {
-    let reps = 14_000;
+    let (parts, reps) = (5, 3_150);
     assert!(
-        estimate_text_tokens(&long_output("big", reps as usize)) > 64_000,
+        parts * estimate_text_tokens(&long_output("big", reps as usize)) as u64 > 64_000,
         "the scenario overshoots the default 64k budget"
     );
 
-    let control_default = last_request_tools(resolve(None, None), reps).await;
+    let control_default = last_request_tools(resolve_budget(None, None), parts, reps).await;
     assert_eq!(
         control_default, 0,
         "control: the default 0.5 budget forces the emergency call"
     );
-    let control_user = last_request_tools(resolve(Some("[context]\nbudget_ratio = 0.6\n"), None), reps).await;
+    let control_user = last_request_tools(resolve_budget(Some("[context]\nbudget_ratio = 0.6\n"), None), parts, reps).await;
     assert!(
         control_user > 0,
         "control: a USER 0.6 really raises the budget past this read"
     );
 
-    let project = last_request_tools(resolve(None, Some("[context]\nbudget_ratio = 0.6\n")), reps).await;
+    let project = last_request_tools(resolve_budget(None, Some("[context]\nbudget_ratio = 0.6\n")), parts, reps).await;
     assert_eq!(
         project, 0,
         "a project 0.6 is a cap: min(0.5, 0.6) = 0.5, the same as no project value"
@@ -103,11 +123,11 @@ async fn test_s11_a_project_ratio_above_the_model_default_should_not_raise_the_b
 
 #[tokio::test]
 async fn test_s11_a_project_ratio_below_the_default_should_still_lower_the_budget() {
-    // ~45k tokens fit the default 64k budget but not 0.3 * 128k = 38.4k.
-    let reps = 9_000;
-    assert!(last_request_tools(resolve(None, None), reps).await > 0, "control");
+    // 5 x ~9.3k = ~46k tokens fit the default 64k budget but not 0.3 * 128k = 38.4k.
+    let (parts, reps) = (5, 1_850);
+    assert!(last_request_tools(resolve_budget(None, None), parts, reps).await > 0, "control");
 
-    let lowered = last_request_tools(resolve(None, Some("[context]\nbudget_ratio = 0.3\n")), reps).await;
+    let lowered = last_request_tools(resolve_budget(None, Some("[context]\nbudget_ratio = 0.3\n")), parts, reps).await;
 
     assert_eq!(lowered, 0, "a project file can lower the budget");
 }
@@ -115,12 +135,12 @@ async fn test_s11_a_project_ratio_below_the_default_should_still_lower_the_budge
 #[tokio::test]
 async fn test_s11_the_effective_ratio_should_be_the_smaller_of_user_and_project() {
     // user 0.6 + project 0.5: min = 0.5 -> the 70k read overshoots.
-    let reps = 14_000;
-    let s = resolve(Some("[context]\nbudget_ratio = 0.6\n"), Some("[context]\nbudget_ratio = 0.5\n"));
-    assert_eq!(last_request_tools(s, reps).await, 0);
+    let (parts, reps) = (5, 3_150);
+    let s = resolve_budget(Some("[context]\nbudget_ratio = 0.6\n"), Some("[context]\nbudget_ratio = 0.5\n"));
+    assert_eq!(last_request_tools(s, parts, reps).await, 0);
     // user 0.5 + project 0.6: min = 0.5, the project cannot lift the user's value.
-    let s = resolve(Some("[context]\nbudget_ratio = 0.5\n"), Some("[context]\nbudget_ratio = 0.6\n"));
-    assert_eq!(last_request_tools(s, reps).await, 0);
+    let s = resolve_budget(Some("[context]\nbudget_ratio = 0.5\n"), Some("[context]\nbudget_ratio = 0.6\n"));
+    assert_eq!(last_request_tools(s, parts, reps).await, 0);
 }
 
 // ---- S17: trim-only keeps the phase tracker -------------------------------------------------------------------
@@ -217,3 +237,4 @@ async fn test_s21_trim_only_should_report_phase_off_whatever_the_phase_setting()
         "trim-only with phase = true still reports {{\"phase\":false}}"
     );
 }
+

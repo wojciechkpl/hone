@@ -125,6 +125,7 @@ fn sample_receipt() -> ContextReceipt {
         history_len: 7,
         history_root: "ef".repeat(32),
         token_ratio: 1.0,
+        tool_results_cut: 0,
     }
 }
 
