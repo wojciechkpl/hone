@@ -112,7 +112,7 @@ Branch `fix/p0-tool-result-cap`, stacked on P0-B.
 - **C3 Ordering:**
   - redaction runs before the cut, and the redaction note stays;
   - the cut applies to every tool result, whether built-in, MCP, `memory_write` or error, in both the parallel and the sequential dispatch path;
-  - one tool message never goes over the cap. When a guard note or auto-read is appended to a call's own result, the combined text is capped.
+  - one tool message never goes over the cap. When a guard note or auto-read is appended to a call's own result, the auto-read gives up room first: it is cut to what the call's result and the guard's hint leave, so the read's header survives. The combined message is then capped as a final safety.
   - Tool messages loaded through `LoadHistory`, for example from sessions saved before this change, are capped as they are loaded.
   - The orchestrator's merge prompt is not a tool result and stays out of scope; the PR body says so.
 - **C4 Configuration:**
