@@ -111,7 +111,8 @@ Branch `fix/p0-tool-result-cap`, stacked on P0-B.
   - the cut applies to every tool result, whether built-in, MCP, `memory_write` or error, in both the parallel and the sequential dispatch path.
 - **C4 Configuration:**
   - `[context] tool_result_max_share`, default `0.25`, allowed range `0.05` to `0.9`;
-  - a project file can only lower it.
+  - a project file can only lower it;
+  - it is shown in `hone strategies` with its origin, and it is part of `hone eval`'s strategy ids, like `calibrate_tokens`.
 - **C5 It is visible.** Each cut logs `tracing::info!` with the tool name and the tokens before and after. `ContextReceipt` gains `tool_results_cut: u32` (serde default `0`) for the request that carried the cut results.
 
 ## Not in P0
