@@ -53,10 +53,10 @@ def git(cwd, *args):
     ).stdout.strip()
 
 
-def make_repo(path: Path) -> str:
+def make_repo(path: Path, content: str = "one\n") -> str:
     path.mkdir(parents=True, exist_ok=True)
     git(path, "init", "-q", "-b", "main")
-    (path / "a.txt").write_text("one\n")
+    (path / "a.txt").write_text(content)
     git(path, "add", "-A")
     git(path, "commit", "-q", "-m", "base")
     return git(path, "rev-parse", "HEAD")
@@ -287,7 +287,7 @@ def test_k189_a_replaced_inner_repository_inside_an_outer_one_should_read_base_m
     tmp_path, how
 ):
     git_outer = tmp_path / "outer"
-    make_repo(git_outer)
+    make_repo(git_outer, "outer only\n")  # distinct content: the commit SHAs must differ
     inner = git_outer / "inner"
     base = make_repo(inner)
     if how == "replaced":
