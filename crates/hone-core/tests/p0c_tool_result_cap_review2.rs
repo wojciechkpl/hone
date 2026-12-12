@@ -353,3 +353,44 @@ async fn test_m5_a_loaded_shell_result_should_stay_valid_json_after_the_cut() {
         estimate_text_tokens(&content)
     );
 }
+
+// ---- very wide objects: fields are dropped from the middle -----------------------------------
+
+#[tokio::test]
+async fn test_m3_a_very_wide_object_should_drop_middle_fields_and_keep_the_first_and_last() {
+    // 500 fields of about 300 tokens: 150K tokens against a 16K cap, so each field's share
+    // is smaller than a marker. Keys sort as written (field_000 .. field_499).
+    let source: serde_json::Map<String, Value> = (0..500)
+        .map(|k| (format!("field_{k:03}"), json!(lines_of(300))))
+        .collect();
+    let r = one_tool("very_wide", Value::Object(source.clone()));
+    let _ = r.turn("go").await;
+
+    let content = r.tool_message("c1");
+
+    let v = parse(&content);
+    let obj = v.as_object().expect("still an object");
+    assert!(
+        estimate_text_tokens(&content) <= CAP,
+        "{}",
+        estimate_text_tokens(&content)
+    );
+    assert_eq!(
+        obj["field_000"], source["field_000"],
+        "the first field is kept whole"
+    );
+    assert_eq!(
+        obj["field_499"], source["field_499"],
+        "the last field is kept whole"
+    );
+    let marker = obj
+        .get("\u{2026}")
+        .and_then(Value::as_str)
+        .expect("a field with the key \"…\" holds the marker");
+    assert!(marker.contains(MARKER_START), "{marker}");
+    assert!(
+        obj.len() < 500 && obj.len() > 10,
+        "middle fields dropped, many kept: {}",
+        obj.len()
+    );
+}
