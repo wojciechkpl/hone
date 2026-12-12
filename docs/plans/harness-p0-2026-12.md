@@ -107,6 +107,7 @@ Branch `fix/p0-tool-result-cap`, stacked on P0-B.
     `[hone: cut about {N} tokens from the middle of this tool result; it was larger than {P}% of the context budget. Ask for less: read_file with an offset and limit, grep for what you need, or filter command output with grep, head or tail.]`
   - **JSON results are shrunk recursively, and stay valid JSON.** A result that parses as JSON (for example the shell's `{"stdout", "stderr", "exit_code"}`, `glob`'s `{"files": [...]}`, `grep`'s matches, or an MCP list) is shrunk to the room it has:
     - **Object:** each field gets a share of the room in proportion to its serialized size, after fields small enough to keep whole are kept whole. Each field is shrunk to its share, so two large shell streams both keep their head and tail.
+      When the object has so many fields that a share would be smaller than a marker, fields are dropped from the middle in their order, like array elements. The first fields up to about 70% of the room and the last up to about 30% are kept, with one marker field (key `"…"`) in between.
     - **String:** cut as text, keeping head and tail around a marker.
     - **Array:** the first elements, up to about 70% of its room, and the last, up to about 30%, are kept, with one marker string element in between. An element too big for its share is itself shrunk, recursively, rather than dropped. So nested and grouped results keep something from each end.
     - **Numbers, booleans and null** are kept.
