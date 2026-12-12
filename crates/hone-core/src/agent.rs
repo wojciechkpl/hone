@@ -28,7 +28,7 @@ use crate::memory_format::format_memory_body;
 use crate::memory_worthy::MemoryCandidate;
 use crate::metrics::{ContextMetrics, MetricsSnapshot};
 use crate::plan_mode::{AgentMode, PlanModeStore, SavedPlan, read_only_registry, slugify};
-use crate::result_cap::{ResultCap, cap_json, cap_text};
+use crate::result_cap::{ResultCap, cap_json, cap_stored, cap_text};
 /// What one gathered source returned this turn.
 struct GatheredSource {
     name: String,
@@ -194,12 +194,21 @@ enum PolicyVerdict {
 /// Tool-result text for calls that never ran because the turn was cancelled.
 const CANCELLED_REASON: &str = "(cancelled): the turn was cancelled before this tool ran";
 
+/// A guard auto-read: the (redacted) file content and what goes before it.
+struct GuardRead {
+    /// SECURITY prefix and the guard line.
+    prefix: String,
+    value: Value,
+    redacted: usize,
+}
+
 /// Notes the guards attach to one call's own tool result, so the history never
 /// holds a tool message with an id the model did not issue.
 struct GuardNotes {
     call_id: String,
-    /// The read-before-edit guard's read (SECURITY prefix, guard line, content).
-    read: Option<String>,
+    /// The read-before-edit guard's read, uncut: it is cut once, to the room the
+    /// call's own result leaves, when the notes join that result.
+    read: Option<GuardRead>,
     /// The edit-streak hint.
     hint: Option<String>,
 }
@@ -1940,24 +1949,25 @@ impl Agent {
                 // The notes join the call's own result and the message as a whole stays
                 // within the cap: the guard read gives up what the result and the hint
                 // leave of it, so the result and the read's header survive.
-                let mut read = notes.read;
-                if let Some(r) = read.take() {
+                // Cut once: the room left by the result and the hint, never less than
+                // the read's header and a marker's worth.
+                let mut read = None;
+                if let Some(r) = notes.read {
                     let used = estimate_text_tokens(&text)
                         .saturating_add(notes.hint.as_deref().map_or(0, estimate_text_tokens));
-                    let room = cap.tokens.saturating_sub(used).saturating_sub(8);
-                    let (r, c) = if room >= 64 {
-                        cap_text(
-                            r,
-                            &ResultCap {
-                                tokens: room,
-                                ..cap.clone()
-                            },
-                        )
-                    } else {
-                        (r, false)
-                    };
+                    let room = cap.tokens.saturating_sub(used).saturating_sub(8).max(1);
+                    let (block, c) = tool_result_message(
+                        redact,
+                        String::new(),
+                        &r.prefix,
+                        ToolText::Shown(r.value, r.redacted),
+                        &ResultCap {
+                            tokens: room,
+                            ..cap.clone()
+                        },
+                    );
                     cut |= c;
-                    read = Some(r);
+                    read = Some(block.content.as_text().to_string());
                 }
                 for part in [read, notes.hint].into_iter().flatten() {
                     text.push_str("\n\n");
@@ -3535,21 +3545,14 @@ impl Agent {
                                                     span_kind: SpanKind::ToolCall,
                                                 });
                                             }
-                                            let cap = ResultCap {
-                                                tool: "read_file".to_owned(),
-                                                ..self.result_cap()
-                                            };
-                                            let (block, _) = tool_result_message(
-                                                redact,
-                                                String::new(),
-                                                &format!(
+                                            let call_id = pending_tool_calls[i].id.clone();
+                                            let read = Some(GuardRead {
+                                                prefix: format!(
                                                     "{security}(guard: auto-read '{file_path}' before edit)\n"
                                                 ),
-                                                ToolText::Shown(value, redacted_count),
-                                                &cap,
-                                            );
-                                            let call_id = pending_tool_calls[i].id.clone();
-                                            let read = Some(block.content.as_text());
+                                                value,
+                                                redacted: redacted_count,
+                                            });
                                             match self.guard_notes.as_mut() {
                                                 Some(n) if n.call_id == call_id => n.read = read,
                                                 _ => {
@@ -4650,8 +4653,10 @@ impl AgentHandle {
                         // A resumed session starts a fresh write cap; the tools it
                         // used still count as untrusted content in context.
                         agent.memory_writes = 0;
+                        let mut loaded_names: HashMap<String, String> = HashMap::new();
                         for msg in messages {
                             for call in &msg.tool_calls {
+                                loaded_names.insert(call.id.clone(), call.name.clone());
                                 agent.note_untrusted_source(&call.name);
                             }
                             // A resumed turn that carried retrieved documents.
@@ -4660,11 +4665,16 @@ impl AgentHandle {
                             {
                                 agent.note_untrusted_label("retrieved documents");
                             }
-                            // A tool message from an older session is capped as it loads.
+                            // A tool message from an older session is capped as it loads:
+                            // shrunk as JSON when it parses as JSON.
                             if msg.role == hone_proto::Role::Tool {
                                 let id = msg.tool_call_id.clone().unwrap_or_default();
-                                let cap = agent.result_cap_for(&id);
-                                let (text, cut) = cap_text(msg.content.as_text().to_string(), &cap);
+                                let cap = ResultCap {
+                                    tool: loaded_names.get(&id).cloned().unwrap_or_default(),
+                                    ..agent.result_cap()
+                                };
+                                let (text, cut) =
+                                    cap_stored(msg.content.as_text().to_string(), &cap);
                                 if cut {
                                     let msg = Message {
                                         content: hone_proto::Content::Text(text),

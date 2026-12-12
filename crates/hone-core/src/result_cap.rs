@@ -3,7 +3,8 @@
 //! was cut from the middle.
 //!
 //! Whether a result is cut depends on its size alone, never on its content. A cut
-//! result is never over the cap: room for the marker is reserved inside it.
+//! result is within the cap, with room for the marker reserved inside it, unless the
+//! cap is smaller than the marker itself (about 70 tokens).
 
 use serde_json::Value;
 
@@ -23,12 +24,8 @@ pub(crate) struct ResultCap {
 const LINE_WINDOW: usize = 200;
 /// Most re-cuts of one string or array while it is still over the cap.
 const MAX_ATTEMPTS: usize = 6;
-/// Most strings of one result that are cut.
-const MAX_STRINGS: usize = 16;
 /// Smallest head-plus-tail size, in tokens, when the cap is tiny.
 const MIN_KEPT: u32 = 8;
-/// An array needs at least this many elements to lose its middle.
-const MIN_ARRAY: usize = 4;
 
 fn marker(removed: u32, percent: u32) -> String {
     format!(
@@ -166,211 +163,146 @@ pub(crate) fn cap_text(text: String, cap: &ResultCap) -> (String, bool) {
     }
 }
 
-#[derive(Clone, PartialEq)]
-enum Seg {
-    Key(String),
-    Idx(usize),
+/// Serialized size of `v` in tokens, without the per-message framing.
+fn sz(v: &Value) -> u32 {
+    estimate_text_tokens(&serde_json::to_string(v).unwrap_or_default()).saturating_sub(4)
 }
 
-type Path = Vec<Seg>;
+/// A string cut to `room` tokens (as a serialized JSON string), marker included.
+fn shrink_string(s: &str, room: u32, percent: u32) -> Option<String> {
+    shrink(s, room, 0, percent, &mut |cand| {
+        sz(&Value::String(cand.to_owned()))
+    })
+}
 
-/// Path to the longest string not in `skip`.
-fn longest_path(v: &Value, path: &mut Path, skip: &[Path], best: &mut Option<(usize, Path)>) {
+/// `v` shrunk to about `room` serialized tokens: whole when it fits, otherwise
+///
+/// - **string:** head and tail around the marker;
+/// - **array:** the first elements up to about 70% of the room and the last up to
+///   about 30%, one marker string element between; an element too big for what is
+///   left of its side is itself shrunk, not dropped;
+/// - **object:** fields small enough to keep whole stay whole, the room that is left
+///   is split between the larger ones in proportion to their size, and each is
+///   shrunk to its share;
+/// - **scalars:** kept.
+fn shrink_value(v: &Value, room: u32, percent: u32) -> Value {
+    if sz(v) <= room {
+        return v.clone();
+    }
     match v {
         Value::String(s) => {
-            if !skip.contains(path) && best.as_ref().is_none_or(|(n, _)| s.len() > *n) {
-                *best = Some((s.len(), path.clone()));
-            }
+            shrink_string(s, room, percent).map_or_else(|| v.clone(), Value::String)
         }
-        Value::Array(items) => {
-            for (i, item) in items.iter().enumerate() {
-                path.push(Seg::Idx(i));
-                longest_path(item, path, skip, best);
-                path.pop();
-            }
-        }
-        Value::Object(map) => {
-            for (k, item) in map {
-                path.push(Seg::Key(k.clone()));
-                longest_path(item, path, skip, best);
-                path.pop();
-            }
-        }
-        _ => {}
+        Value::Array(items) => shrink_array(items, room, percent),
+        Value::Object(map) => shrink_object(map, room, percent),
+        _ => v.clone(),
     }
 }
 
-fn node_at<'a>(v: &'a mut Value, path: &[Seg]) -> Option<&'a mut Value> {
-    let mut cur = v;
-    for seg in path {
-        cur = match seg {
-            Seg::Key(k) => cur.get_mut(k.as_str())?,
-            Seg::Idx(i) => cur.get_mut(*i)?,
-        };
+fn shrink_array(items: &[Value], room: u32, percent: u32) -> Value {
+    let usable = room
+        .saturating_sub(2)
+        .saturating_sub(marker_tokens(percent) + 1);
+    let (head_room, tail_room) = (usable * 7 / 10, usable - usable * 7 / 10);
+    let element = |e: &Value| sz(e) + 1;
+    let mut head: Vec<Value> = Vec::new();
+    let mut head_used = 0u32;
+    let mut next = 0usize;
+    while next < items.len() {
+        let size = element(&items[next]);
+        if head_used + size <= head_room {
+            head.push(items[next].clone());
+            head_used += size;
+            next += 1;
+        } else {
+            // Too big for its share of the head: shrink it, don't drop it. A small
+            // element that merely does not fit the rest stays out whole.
+            let left = head_room - head_used;
+            if size > head_room / 4 && left >= MIN_KEPT * 2 {
+                let part = shrink_value(&items[next], left.saturating_sub(1), percent);
+                head_used += sz(&part) + 1;
+                head.push(part);
+                next += 1;
+            }
+            break;
+        }
     }
-    Some(cur)
+    let mut tail: Vec<Value> = Vec::new(); // in reverse
+    let mut tail_used = 0u32;
+    let mut end = items.len();
+    while end > next {
+        let size = element(&items[end - 1]);
+        if tail_used + size <= tail_room {
+            tail.push(items[end - 1].clone());
+            tail_used += size;
+            end -= 1;
+        } else {
+            let left = tail_room - tail_used;
+            if size > tail_room / 4 && left >= MIN_KEPT * 2 {
+                let part = shrink_value(&items[end - 1], left.saturating_sub(1), percent);
+                tail_used += sz(&part) + 1;
+                tail.push(part);
+            }
+            break;
+        }
+    }
+    let whole = sz(&Value::Array(items.to_vec()));
+    let removed = whole.saturating_sub(head_used + tail_used);
+    let mut out = head;
+    out.push(Value::String(marker(removed, percent)));
+    out.extend(tail.into_iter().rev());
+    Value::Array(out)
 }
 
-/// Path to the array with the longest serialized form (at least `MIN_ARRAY` elements).
-fn largest_array(v: &Value, path: &mut Path, best: &mut Option<(usize, Path)>) {
-    match v {
-        Value::Array(items) => {
-            if items.len() >= MIN_ARRAY {
-                let size = serde_json::to_string(v).map_or(0, |s| s.len());
-                if best.as_ref().is_none_or(|(n, _)| size > *n) {
-                    *best = Some((size, path.clone()));
-                }
-            }
-            for (i, item) in items.iter().enumerate() {
-                path.push(Seg::Idx(i));
-                largest_array(item, path, best);
-                path.pop();
-            }
+fn shrink_object(map: &serde_json::Map<String, Value>, room: u32, percent: u32) -> Value {
+    // What each field takes: its value, its key and the punctuation.
+    let cost: Vec<u32> = map
+        .iter()
+        .map(|(k, v)| sz(v) + estimate_text_tokens(k).saturating_sub(4) + 3)
+        .collect();
+    let mut left = room.saturating_sub(2);
+    // Fields that fit an equal share of what is left stay whole, smallest first.
+    let mut order: Vec<usize> = (0..cost.len()).collect();
+    order.sort_by_key(|&i| cost[i]);
+    let mut whole = vec![false; cost.len()];
+    for (n, &i) in order.iter().enumerate() {
+        let fields_left = (order.len() - n) as u32;
+        if cost[i] <= left / fields_left {
+            whole[i] = true;
+            left -= cost[i];
+        } else {
+            break;
         }
-        Value::Object(map) => {
-            for (k, item) in map {
-                path.push(Seg::Key(k.clone()));
-                largest_array(item, path, best);
-                path.pop();
-            }
-        }
-        _ => {}
     }
-}
-
-fn ser_tokens(v: &Value) -> u32 {
-    estimate_text_tokens(&serde_json::to_string(v).unwrap_or_default())
-}
-
-/// Cut the longest strings of `value`, in place, until it is within the cap.
-fn cut_strings(value: &mut Value, cap: &ResultCap, mut total: u32) -> bool {
-    let mut skip: Vec<Path> = Vec::new();
-    let mut cut_any = false;
-    for _ in 0..MAX_STRINGS {
-        if total <= cap.tokens {
-            break;
+    let big_total: u64 = order
+        .iter()
+        .filter(|&&i| !whole[i])
+        .map(|&i| cost[i] as u64)
+        .sum();
+    let mut out = serde_json::Map::new();
+    for (i, (k, v)) in map.iter().enumerate() {
+        if whole[i] {
+            out.insert(k.clone(), v.clone());
+        } else {
+            let share = (left as u64 * cost[i] as u64 / big_total.max(1)) as u32;
+            let overhead = cost[i] - sz(v);
+            out.insert(
+                k.clone(),
+                shrink_value(v, share.saturating_sub(overhead), percent),
+            );
         }
-        let mut best = None;
-        longest_path(value, &mut Vec::new(), &skip, &mut best);
-        let Some((_, path)) = best else { break };
-        let Some(Value::String(original)) = node_at(value, &path).map(std::mem::take) else {
-            break;
-        };
-        if estimate_text_tokens(&original) <= cap.tokens / 10 {
-            // The longest string is already short: strings cannot bring it under.
-            if let Some(node) = node_at(value, &path) {
-                *node = Value::String(original);
-            }
-            break;
-        }
-        let cut = shrink(&original, cap.tokens, 0, cap.percent, &mut |cand| {
-            if let Some(node) = node_at(value, &path) {
-                *node = Value::String(cand.to_owned());
-            }
-            ser_tokens(value)
-        });
-        match cut {
-            Some(cut) => {
-                if let Some(node) = node_at(value, &path) {
-                    *node = Value::String(cut);
-                }
-                cut_any = true;
-            }
-            None => {
-                if let Some(node) = node_at(value, &path) {
-                    *node = Value::String(original);
-                }
-            }
-        }
-        skip.push(path);
-        total = ser_tokens(value);
     }
-    cut_any
-}
-
-/// Drop elements from the middle of the largest array of `value` (head about 70%,
-/// tail about 30% of the room), with one marker string element between.
-fn cut_array(value: &mut Value, cap: &ResultCap) -> bool {
-    let mut best = None;
-    largest_array(value, &mut Vec::new(), &mut best);
-    let Some((_, path)) = best else {
-        return false;
-    };
-    let Some(Value::Array(items)) = node_at(value, &path).map(std::mem::take) else {
-        return false;
-    };
-    if let Some(node) = node_at(value, &path) {
-        *node = Value::Array(Vec::new());
-    }
-    let other = ser_tokens(value);
-    let element = |e: &Value| {
-        estimate_text_tokens(&serde_json::to_string(e).unwrap_or_default()).saturating_sub(3)
-    };
-    let total = estimate_text_tokens(&serde_json::to_string(&items).unwrap_or_default());
-    let mut room = cap
-        .tokens
-        .saturating_sub(other)
-        .saturating_sub(marker_tokens(cap.percent));
-    let mut result = None;
-    for _ in 0..MAX_ATTEMPTS {
-        let (head_budget, tail_budget) = (room as u64 * 7 / 10, room as u64 * 3 / 10);
-        let (mut head, mut head_tokens) = (0usize, 0u64);
-        while head < items.len() {
-            let t = element(&items[head]) as u64;
-            if head_tokens + t > head_budget {
-                break;
-            }
-            head_tokens += t;
-            head += 1;
-        }
-        let (mut tail, mut tail_tokens) = (0usize, 0u64);
-        while tail + head < items.len() {
-            let t = element(&items[items.len() - 1 - tail]) as u64;
-            if tail_tokens + t > tail_budget {
-                break;
-            }
-            tail_tokens += t;
-            tail += 1;
-        }
-        if head + tail >= items.len() {
-            break;
-        }
-        let removed = (total as u64).saturating_sub(head_tokens + tail_tokens) as u32;
-        let mut kept: Vec<Value> = Vec::with_capacity(head + tail + 1);
-        kept.extend_from_slice(&items[..head]);
-        kept.push(Value::String(marker(removed, cap.percent)));
-        kept.extend_from_slice(&items[items.len() - tail..]);
-        if let Some(node) = node_at(value, &path) {
-            *node = Value::Array(kept);
-        }
-        let size = ser_tokens(value);
-        result = Some(size);
-        if size <= cap.tokens {
-            break;
-        }
-        let over = size - cap.tokens;
-        let next = room.saturating_sub(over + over / 8 + 1);
-        if next == 0 || next == room {
-            break;
-        }
-        room = next;
-    }
-    if result.is_none()
-        && let Some(node) = node_at(value, &path)
-    {
-        *node = Value::Array(items);
-    }
-    result.is_some()
+    Value::Object(out)
 }
 
 /// Cut a JSON result when it is over the cap; returns the content to show and
 /// whether it was cut.
 ///
-/// A bare string is cut as text, inside the string. In a structure only the
-/// longest strings are cut, in place; when that is not enough, elements are dropped
-/// from the middle of the largest array. Both keep the result valid JSON. As a last
-/// resort the serialized text is cut as plain text.
-pub(crate) fn cap_json(mut value: Value, cap: &ResultCap) -> (String, bool) {
+/// The value is shrunk recursively (see [`shrink_value`]) and stays valid JSON; the
+/// room is scaled down and the shrink retried while the serialized result is still
+/// over the cap. Only when the cap is smaller than the marker is the serialized text
+/// cut as plain text.
+pub(crate) fn cap_json(value: Value, cap: &ResultCap) -> (String, bool) {
     let serialized = serde_json::to_string(&value).unwrap_or_default();
     if surely_within(serialized.len(), cap.tokens) {
         return (serialized, false);
@@ -379,38 +311,41 @@ pub(crate) fn cap_json(mut value: Value, cap: &ResultCap) -> (String, bool) {
     if before <= cap.tokens {
         return (serialized, false);
     }
-    if let Value::String(s) = &value {
-        let cut = shrink(s, cap.tokens, 0, cap.percent, &mut |cand| {
-            ser_tokens(&Value::String(cand.to_owned()))
-        });
-        return match cut {
-            Some(cut) => {
-                let out = serde_json::to_string(&Value::String(cut)).unwrap_or_default();
-                log_cut(cap, before, estimate_text_tokens(&out));
-                (out, true)
+    let mut room = cap.tokens.saturating_sub(4);
+    if room > marker_tokens(cap.percent) {
+        for _ in 0..MAX_ATTEMPTS {
+            let out =
+                serde_json::to_string(&shrink_value(&value, room, cap.percent)).unwrap_or_default();
+            let after = estimate_text_tokens(&out);
+            if after <= cap.tokens {
+                log_cut(cap, before, after);
+                return (out, true);
             }
-            None => (serialized, false),
-        };
-    }
-    let mut cut_any = cut_strings(&mut value, cap, before);
-    if ser_tokens(&value) > cap.tokens {
-        cut_any |= cut_array(&mut value, cap);
-    }
-    let out = serde_json::to_string(&value).unwrap_or_default();
-    let after = estimate_text_tokens(&out);
-    if after > cap.tokens {
-        // Last resort: plain text with the marker.
-        let (plain, cut) = cap_text(out, cap);
-        if cut {
-            log_cut(cap, before, estimate_text_tokens(&plain));
-            return (plain, true);
+            let over = after - cap.tokens;
+            room = room.saturating_sub(over + over / 8 + 1);
+            if room <= marker_tokens(cap.percent) {
+                break;
+            }
         }
-        return (plain, cut_any);
     }
-    if cut_any {
-        log_cut(cap, before, after);
+    // Last resort: plain text with the marker.
+    let (plain, cut) = cap_text(serialized, cap);
+    (plain, cut)
+}
+
+/// Cap a stored tool message's text: shrunk as JSON when it parses as JSON, cut as
+/// text otherwise. Returns the text and whether it was cut.
+pub(crate) fn cap_stored(text: String, cap: &ResultCap) -> (String, bool) {
+    if surely_within(text.len(), cap.tokens) {
+        return (text, false);
     }
-    (out, cut_any)
+    match serde_json::from_str::<Value>(&text) {
+        Ok(value) => {
+            let (out, cut) = cap_json(value, cap);
+            if cut { (out, true) } else { (text, false) }
+        }
+        Err(_) => cap_text(text, cap),
+    }
 }
 
 /// The hash a history dedup pointer names (`(hash {:016x})`), when `text` is one.
