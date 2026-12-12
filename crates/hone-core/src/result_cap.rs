@@ -184,7 +184,7 @@ fn shrink_string(s: &str, room: u32, percent: u32) -> Option<String> {
 ///   would take every remaining element gets the whole room;
 /// - **object:** fields small enough to keep whole stay whole, the room that is left
 ///   is split equally between the larger ones, and each is shrunk to its share; with
-///   so many fields that a share is smaller than a marker, fields are dropped from
+///   so many fields that a share is smaller than two markers, fields are dropped from
 ///   the middle in key order instead;
 /// - **scalars:** kept.
 ///
@@ -198,21 +198,32 @@ fn shrink_sized(v: &Value, size: u32, room: u32, percent: u32) -> Value {
         Value::String(s) => {
             shrink_string(s, room, percent).map_or_else(|| v.clone(), Value::String)
         }
-        Value::Array(items) => shrink_array(items, room, percent),
+        Value::Array(items) => shrink_array(items, size, room, percent),
         Value::Object(map) => shrink_object(map, room, percent),
         _ => v.clone(),
     }
 }
 
-fn shrink_array(items: &[Value], room: u32, percent: u32) -> Value {
+fn shrink_array(items: &[Value], size: u32, room: u32, percent: u32) -> Value {
     let n = items.len();
-    // An element and its comma.
-    let sizes: Vec<u32> = items.iter().map(|e| sz(e) + 1).collect();
+    // Each element measured alone, and its comma.
+    let alone: Vec<u32> = items.iter().map(|e| sz(e) + 1).collect();
+    // Inside the array an element costs less than alone (a `","` is one token, the
+    // quotes of two neighbours merge), by about the same amount for every element,
+    // so each size is lowered by an equal share of the difference: the sizes add up
+    // to the array's own size less its brackets.
+    let raw: i64 = alone.iter().map(|&a| a as i64).sum();
+    let per_element = (size.saturating_sub(2) as i64 - raw) / n.max(1) as i64;
+    let sizes: Vec<u32> = alone
+        .iter()
+        .map(|&a| (a as i64 + per_element).max(1) as u32)
+        .collect();
     let all = room.saturating_sub(2);
     let usable = all.saturating_sub(marker_tokens(percent) + 1);
     let (head_room, tail_room) = (usable * 7 / 10, usable - usable * 7 / 10);
     let mut head: Vec<Value> = Vec::new();
     let mut head_used = 0u32;
+    let mut head_shrunk: Option<usize> = None;
     let mut next = 0usize;
     while next < n {
         let size = sizes[next];
@@ -232,8 +243,14 @@ fn shrink_array(items: &[Value], room: u32, percent: u32) -> Value {
             head_room - head_used
         };
         if (last || size > head_room / 4) && left > MIN_KEPT * 2 {
-            let part = shrink_sized(&items[next], size - 1, left.saturating_sub(1), percent);
+            let part = shrink_sized(
+                &items[next],
+                alone[next] - 1,
+                left.saturating_sub(1),
+                percent,
+            );
             head_used += sz(&part) + 1;
+            head_shrunk = Some(head.len());
             head.push(part);
             next += 1;
         }
@@ -241,6 +258,7 @@ fn shrink_array(items: &[Value], room: u32, percent: u32) -> Value {
     }
     let mut tail: Vec<Value> = Vec::new(); // in reverse
     let mut tail_used = 0u32;
+    let mut tail_shrunk = false;
     let mut end = n;
     while end > next {
         let size = sizes[end - 1];
@@ -257,11 +275,31 @@ fn shrink_array(items: &[Value], room: u32, percent: u32) -> Value {
             tail_room - tail_used
         };
         if (only || size > tail_room / 4) && left > MIN_KEPT * 2 {
-            let part = shrink_sized(&items[end - 1], size - 1, left.saturating_sub(1), percent);
+            let part = shrink_sized(
+                &items[end - 1],
+                alone[end - 1] - 1,
+                left.saturating_sub(1),
+                percent,
+            );
             tail.push(part);
+            tail_shrunk = true;
             end -= 1;
         }
         break;
+    }
+    // Nothing dropped and one element shrunk to the head's share: it gets all the
+    // room the other elements leave.
+    if let (true, false, Some(i)) = (next == end, tail_shrunk, head_shrunk) {
+        let others: u32 = sizes
+            .iter()
+            .enumerate()
+            .filter(|&(j, _)| j != i)
+            .map(|(_, &s)| s)
+            .sum();
+        let left = all.saturating_sub(others).saturating_sub(1);
+        if left > sz(&head[i]) {
+            head[i] = shrink_sized(&items[i], alone[i] - 1, left, percent);
+        }
     }
     let mut out = head;
     if next < end {
