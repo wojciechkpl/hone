@@ -93,9 +93,10 @@ impl PricingEntry {
         };
         let input_cost = (input_tokens as f64 / 1_000_000.0) * input_rate;
         let output_cost = (output_tokens as f64 / 1_000_000.0) * output_rate;
-        let cache_read_cost = read_rate
-            .map(|rate| (cache_read_tokens as f64 / 1_000_000.0) * rate)
-            .unwrap_or(0.0);
+        // Without a cache-read price, cached tokens cost the input rate of the tier
+        // in use: a missing price over-counts, it never under-counts.
+        let read_rate = read_rate.unwrap_or(input_rate);
+        let cache_read_cost = (cache_read_tokens as f64 / 1_000_000.0) * read_rate;
         // Cache creation is billed at 1.25× input rate when no explicit rate is set.
         let creation_rate = creation_rate.unwrap_or(input_rate * 1.25);
         let cache_creation_cost = (cache_creation_tokens as f64 / 1_000_000.0) * creation_rate;

@@ -800,6 +800,7 @@ impl StrategyRegistry {
             graduated_phase: sel.graduated_phase.value,
             budget_ratio: sel.budget_ratio.value,
             budget_cap: sel.budget_cap.value,
+            calibrate_tokens: sel.calibrate_tokens.value,
             recaller,
             recaller_kind,
             top_k: sel.top_k.value,
@@ -884,6 +885,8 @@ pub struct ResolvedStrategies {
     pub(crate) budget_ratio: Option<f32>,
     /// A project file's cap on the budget ratio (see `StrategySelection::budget_cap`).
     pub(crate) budget_cap: Option<f32>,
+    /// `[context] calibrate_tokens`: learn a per-model token ratio (default on).
+    pub(crate) calibrate_tokens: bool,
     pub(crate) recaller: Arc<dyn Recaller>,
     pub(crate) recaller_kind: RecallerKind,
     pub(crate) top_k: usize,
@@ -942,6 +945,7 @@ impl ResolvedStrategies {
             graduated_phase: false,
             budget_ratio: None,
             budget_cap: None,
+            calibrate_tokens: true,
             recaller: Arc::new(Bm25Recaller {
                 id: id(
                     Slot::Recall,

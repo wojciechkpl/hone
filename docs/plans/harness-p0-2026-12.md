@@ -52,6 +52,7 @@ Branch `fix/p0-token-calibration`.
   - After each model call whose response reports prompt tokens, the agent compares them with its own `cl100k` estimate of the same request:
     - `reported = input + cache_read + cache_write`, from the response's `TokenUsage`;
     - `estimated` = Hone's estimate of the exact message list it sent, plus the tool schemas.
+  - **One message estimator.** Hone's per-message estimate counts a message's text and its tool calls (name and serialized arguments). Both fitting and calibration use it, so the ratio is learned against the same quantity fitting measures. Before this, `as_text()` left out tool-call arguments, so a large `write_file` call was invisible to fitting and would have been learned as a lasting ratio.
   - The ratio for that model becomes `max(current, reported / estimated)`, clamped to `[1.0, 2.0]`. It starts at `1.0`.
   - It never goes down within a session: an overflow is a failed turn, and trimming a little too much is not.
 - **B2 Some observations are skipped:**
@@ -61,9 +62,12 @@ Branch `fix/p0-token-calibration`.
 - **B3 Fitting uses the ratio.**
   - Every check of a request's size against the context budget uses `estimated × ratio`:
     - per-request fitting (`build_messages_hashed_fitted_for` and its callers);
-    - the 95% emergency check in the turn loop;
-    - the budget progress event.
+    - the 95% emergency check in the turn loop.
+
+    (There is no context-size progress event; `BudgetProgress` is the orchestrator's cost event.)
   - Equivalently, it checks `estimated` against `budget / ratio`.
+  - **Fallbacks.** The budget is already the smallest window across the model and its `fallback_models`. In the same way, the ratio used is the largest learned ratio across the model and its fallbacks, so a request fitted for the primary still fits when a fallback with a coarser tokenizer serves it.
+  - **The wrap-up moves too.** The "context nearly full" wrap-up now comes at `0.95 / ratio` of the budget by Hone's count. The CHANGELOG says so.
   - Token numbers shown elsewhere (receipt block tokens, `hone context show`) stay `cl100k` estimates.
 - **B4 The ratio is visible.**
   - `ContextReceipt` gains `token_ratio: f32` (serde default `1.0`, so older receipts still parse), holding the ratio used to fit that request.
@@ -72,7 +76,18 @@ Branch `fix/p0-token-calibration`.
   - `[context] calibrate_tokens = true | false`, default `true`.
   - A project file can turn it off but not on when the user file turned it off, following the existing narrowing rule.
   - With `false`, the ratio stays `1.0` and today's behaviour is unchanged.
+  - It is shown in `hone strategies` with its origin, and it is part of `hone eval`'s strategy ids.
+  - Agents built without a resolved strategy selection (orchestrator lead and workers, the reviewer, server `/execute`) keep the default `true`, like the other strategy settings. The docs say so.
 - **B6 A model switch keeps per-model ratios.** `/model` or a fallback to another model uses that model's own ratio, starting at `1.0`.
+- **B7 One usage convention.** `TokenUsage.input` excludes cached prompt tokens in every adapter, as Anthropic's does and as `calculate_cost` assumes.
+  - **The bug:** the OpenAI adapter put the full `prompt_tokens` in `input` and the cached part of it in `cache_read` too. Calibration counted cached tokens twice, which on a warm cache sent the ratio to the 2.0 clamp. Pricing charged them twice as well: once at the input rate and once at the cache-read rate.
+  - **Now:** `input = prompt_tokens − cached_tokens` and `cache_read = cached_tokens`.
+  - **Ollama:** it reports `prompt_eval_count` without KV-cache hits, so it under-reports. Calibration then sees ratios below 1.0 and ignores them, which is safe but means it rarely engages on Ollama. The CHANGELOG says so.
+  - **Pricing must not under-count after the change.**
+    - A price entry with no `cache_read_per_million` now charges cached tokens at the input rate. Before, they cost nothing. So a missing price over-counts and never under-counts.
+    - The built-in `openai:gpt-4o` and `openai:gpt-4o-mini` entries get OpenAI's cached-input rates, $1.25 and $0.075 per million.
+    - The cost tests use the shipped table (`default_table()`), not hand-built entries.
+- **B8 Receipts count like fitting.** The receipt's block token counts use the same message estimator, so `hone context show` and fitting agree on a history with large tool calls. That estimator adds 4 tokens of framing per message, as fitting always did, so every block reads a few tokens higher than before.
 
 ## P0-C: cap a single tool result
 

@@ -47,7 +47,7 @@ async fn test_openai_parses_cached_tokens() {
         })
         .expect("expected Usage event");
 
-    assert_eq!(usage.input, 1500);
+    assert_eq!(usage.input, 476); // B7: prompt_tokens (1500) minus cached_tokens (1024)
     assert_eq!(usage.cache_read, 1024);
     assert_eq!(usage.output, 1);
 }

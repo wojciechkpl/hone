@@ -553,6 +553,7 @@ mod tests {
             tools_offered: vec!["read_file".to_owned()],
             history_len: 0,
             history_root: String::new(),
+            token_ratio: 1.0,
         }
     }
 

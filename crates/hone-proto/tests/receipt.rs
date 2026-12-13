@@ -124,6 +124,7 @@ fn sample_receipt() -> ContextReceipt {
         tools_offered: vec!["read_file".into(), "shell".into()],
         history_len: 7,
         history_root: "ef".repeat(32),
+        token_ratio: 1.0,
     }
 }
 

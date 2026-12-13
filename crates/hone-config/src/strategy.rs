@@ -28,6 +28,8 @@ pub struct ContextTable {
     pub compactor: Option<String>,
     /// Fraction of the model's context window to use; `None` = the per-model table.
     pub budget_ratio: Option<f32>,
+    /// Learn a per-model token ratio from reported prompt tokens (default on).
+    pub calibrate_tokens: Option<bool>,
     /// `[context.skeleton]`.
     pub skeleton: Option<SkeletonTable>,
     /// `[context.graduated]`.
@@ -255,6 +257,8 @@ pub struct StrategySelection {
     /// A project file's `budget_ratio` when the user set none: a cap, applied
     /// as `min(per-model default, cap)` where the model is known.
     pub budget_cap: Chosen<Option<f32>>,
+    /// `[context] calibrate_tokens`: learn a per-model token ratio (default on).
+    pub calibrate_tokens: Chosen<bool>,
     pub recaller: Chosen<String>,
     pub top_k: Chosen<usize>,
     /// `[memory] max_tokens`.
@@ -509,6 +513,7 @@ impl StrategySelection {
             env_snapshot_timeout_secs: Chosen::default_of(DEFAULT_ENV_TIMEOUT_SECS),
             budget_ratio: Chosen::default_of(None),
             budget_cap: Chosen::default_of(None),
+            calibrate_tokens: Chosen::default_of(true),
             recaller: Chosen::default_of("bm25".to_owned()),
             top_k: Chosen::default_of(DEFAULT_TOP_K),
             exclude_kinds: Chosen::default_of(vec!["outcome".to_owned()]),
@@ -571,6 +576,12 @@ impl StrategySelection {
             if let Some(r) = c.budget_ratio {
                 self.budget_ratio = Chosen {
                     value: Some(r),
+                    origin: origin(),
+                };
+            }
+            if let Some(b) = c.calibrate_tokens {
+                self.calibrate_tokens = Chosen {
+                    value: b,
                     origin: origin(),
                 };
             }
@@ -736,6 +747,19 @@ impl StrategySelection {
                     None => warnings.push(format!(
                         "context.budget_ratio = {r} is higher than any model's default; ignored (a project file can only lower the budget)"
                     )),
+                }
+            }
+            if let Some(b) = c.calibrate_tokens {
+                if !b {
+                    self.calibrate_tokens = Chosen {
+                        value: false,
+                        origin: origin(),
+                    };
+                } else if !self.calibrate_tokens.value {
+                    warnings.push(
+                        "context.calibrate_tokens = true is ignored: it is off (a project file can only turn it off)"
+                            .to_owned(),
+                    );
                 }
             }
             if let Some(s) = &c.skeleton {

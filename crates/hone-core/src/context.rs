@@ -1983,12 +1983,21 @@ pub(crate) fn token_end_offsets(text: &str) -> Vec<usize> {
 /// Falls back to the 4-chars-per-token heuristic if the tokenizer cannot be
 /// loaded (should never happen — the BPE data is embedded at compile time).
 /// A per-message overhead of +4 tokens accounts for role/formatting framing.
-fn estimate_message_tokens(msg: &Message) -> u32 {
+/// Counts the text and the tool calls (name and serialized arguments).
+pub fn estimate_message_tokens(msg: &Message) -> u32 {
+    let count = |text: &str| match bpe() {
+        Some(enc) => enc.encode_ordinary(text).len() as u32,
+        None => (text.len() as u32 / 4).max(1),
+    };
     let text = msg.content.as_text();
-    match bpe() {
-        Some(enc) => enc.encode_ordinary(&text.to_string()).len() as u32 + 4,
-        None => (text.len() as u32 / 4).max(1) + 4,
-    }
+    // Tool calls are part of what the model reads: their names and arguments
+    // (a large `write_file` call can be most of a message with empty text).
+    let calls: u32 = msg
+        .tool_calls
+        .iter()
+        .map(|c| count(&c.name).saturating_add(count(&c.arguments.to_string())))
+        .fold(0, u32::saturating_add);
+    count(&text).saturating_add(calls).saturating_add(4)
 }
 
 #[cfg(test)]

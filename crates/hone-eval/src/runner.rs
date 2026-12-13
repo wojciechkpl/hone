@@ -712,7 +712,11 @@ fn strategy_ids(sel: &StrategySelection) -> Vec<Value> {
     out.push(id(
         "compactor",
         &sel.compactor.value,
-        json!({ "phase": sel.graduated_phase.value, "budget_ratio": sel.budget_ratio.value }),
+        json!({
+            "phase": sel.graduated_phase.value,
+            "budget_ratio": sel.budget_ratio.value,
+            "calibrate_tokens": sel.calibrate_tokens.value,
+        }),
     ));
     out.push(id(
         "recaller",

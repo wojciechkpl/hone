@@ -99,7 +99,7 @@ impl PricingTable {
             model: ModelId::new("openai:gpt-4o"),
             input_per_million: 2.50,
             output_per_million: 10.0,
-            cache_read_per_million: None,
+            cache_read_per_million: Some(1.25),
             cache_creation_per_million: None,
             long_prompt: None,
         });
@@ -107,7 +107,7 @@ impl PricingTable {
             model: ModelId::new("openai:gpt-4o-mini"),
             input_per_million: 0.15,
             output_per_million: 0.60,
-            cache_read_per_million: None,
+            cache_read_per_million: Some(0.075),
             cache_creation_per_million: None,
             long_prompt: None,
         });
