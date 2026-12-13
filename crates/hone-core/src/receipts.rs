@@ -143,11 +143,19 @@ pub(crate) fn build_receipt(
             .map_or(0, |m| estimate_text_tokens(&m.content.as_text()))
     };
 
+    // The system-prompt block identifies its text: the SHA-256 of the request's first
+    // message, the base prompt only (recall, skills and gathered sources are later system
+    // messages with their own blocks). `null` when the first message is not a system
+    // message. An empty prompt hashes "", even where an adapter then sends no system block.
+    let system_text_sha256 = messages
+        .first()
+        .filter(|m| m.role == Role::System)
+        .map(|m| sha256_hex(m.content.as_text().as_bytes()));
     let mut blocks = Vec::new();
     blocks.push(block(
         Slot::SystemPrompt,
         "system_prompt",
-        &serde_json::json!({}),
+        &serde_json::json!({ "text_sha256": system_text_sha256 }),
         tokens_of(0),
         vec![],
         0,
@@ -319,5 +327,52 @@ pub(crate) fn build_receipt(
         tools_offered: tool_names.to_vec(),
         history_len,
         history_root,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn system_params_sha(messages: &[Message]) -> String {
+        let mut prev = std::collections::HashSet::new();
+        let hashes: Vec<String> = messages.iter().map(|_| String::new()).collect();
+        let r = build_receipt(
+            1,
+            1,
+            "m",
+            messages,
+            &[],
+            None,
+            None,
+            &TurnContextInfo::default(),
+            &[],
+            vec![],
+            &hashes,
+            &mut prev,
+        );
+        r.blocks
+            .iter()
+            .find(|b| b.slot == Slot::SystemPrompt)
+            .expect("a SystemPrompt block")
+            .strategy
+            .params_sha256
+            .clone()
+    }
+
+    #[test]
+    fn test_system_prompt_params_should_be_null_when_the_request_has_no_system_message() {
+        let got = system_params_sha(&[Message::user("hi")]);
+
+        assert_eq!(got, sha256_hex(br#"{"text_sha256":null}"#));
+        assert_ne!(got, sha256_hex(b"{}"));
+    }
+
+    #[test]
+    fn test_system_prompt_params_should_ignore_a_system_message_that_is_not_first() {
+        let got = system_params_sha(&[Message::user("hi"), Message::system("late")]);
+
+        assert_eq!(got, sha256_hex(br#"{"text_sha256":null}"#));
     }
 }
