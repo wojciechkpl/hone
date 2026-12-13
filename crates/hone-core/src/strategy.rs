@@ -801,6 +801,7 @@ impl StrategyRegistry {
             budget_ratio: sel.budget_ratio.value,
             budget_cap: sel.budget_cap.value,
             calibrate_tokens: sel.calibrate_tokens.value,
+            tool_result_max_share: sel.tool_result_max_share.value,
             recaller,
             recaller_kind,
             top_k: sel.top_k.value,
@@ -887,6 +888,8 @@ pub struct ResolvedStrategies {
     pub(crate) budget_cap: Option<f32>,
     /// `[context] calibrate_tokens`: learn a per-model token ratio (default on).
     pub(crate) calibrate_tokens: bool,
+    /// `[context] tool_result_max_share`: the cap on one tool result, as a share of the budget.
+    pub(crate) tool_result_max_share: f32,
     pub(crate) recaller: Arc<dyn Recaller>,
     pub(crate) recaller_kind: RecallerKind,
     pub(crate) top_k: usize,
@@ -946,6 +949,7 @@ impl ResolvedStrategies {
             budget_ratio: None,
             budget_cap: None,
             calibrate_tokens: true,
+            tool_result_max_share: hone_config::strategy::DEFAULT_TOOL_RESULT_SHARE,
             recaller: Arc::new(Bm25Recaller {
                 id: id(
                     Slot::Recall,

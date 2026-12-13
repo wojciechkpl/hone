@@ -1937,7 +1937,7 @@ fn is_summary_marker_at(messages: &[Message], idx: usize) -> bool {
 ///
 /// Uses `DefaultHasher` — non-cryptographic but fast and stable within a
 /// single process run, which is all we need for dedup within a session.
-fn hash_content(text: &str) -> u64 {
+pub(crate) fn hash_content(text: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut hasher);
     hasher.finish()

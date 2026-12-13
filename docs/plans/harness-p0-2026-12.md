@@ -97,21 +97,47 @@ Branch `fix/p0-tool-result-cap`, stacked on P0-B.
 - **Fix.** The one place a tool result becomes a model message (`tool_result_message` in `agent.rs`) cuts any result larger than a share of the context budget. It keeps the head and the tail and says how to ask for less.
 
 - **C1 The cap:**
-  - `cap = floor(tool_result_max_share × effective context budget)`, in tokens;
-  - the effective budget is the one fitting uses, after P0-B's ratio;
-  - a result is cut when `estimated tokens × ratio > cap`.
+  - `cap = floor(tool_result_max_share × request budget)`, in Hone's own (`cl100k`) tokens;
+  - the request budget is the one fitting uses, which already divides by P0-B's ratio (the largest across the model and its fallbacks);
+  - a result is cut when its Hone estimate is over `cap`. The ratio is applied once, through the budget.
+  - The cap is computed when the result is added, from the ratio known then. A later rise in the ratio doesn't re-cut results already in the history; fitting handles that.
 - **C2 The cut:**
-  - **What is kept:** the first part of the result, up to about 70% of the cap, and the last part, up to about 30%. Cuts fall on line boundaries when one exists within 200 characters, and always on UTF-8 character boundaries.
+  - **What is kept:** the first part of the result, up to about 70% of the cap, and the last part, up to about 30%. Room for the marker is reserved inside the cap, so a cut result never goes over it, unless the cap is smaller than the marker itself (about 70 tokens). Cuts fall on line boundaries when one exists within 200 bytes, and always on UTF-8 character boundaries.
   - **The marker** between the two parts:
-    `[hone: cut about {N} tokens from the middle of this tool result; it was larger than {P}% of the context window. Ask for less: read_file with an offset and limit, or filter command output with grep, head or tail.]`
-  - **JSON results** (for example the shell's `{"stdout", "stderr", "exit_code"}`): only the longest string values are cut, in place, so the result stays valid JSON. Each cut string carries the marker.
+    `[hone: cut about {N} tokens from the middle of this tool result; it was larger than {P}% of the context budget. Ask for less: read_file with an offset and limit, grep for what you need, or filter command output with grep, head or tail.]`
+  - **JSON results are shrunk recursively, and stay valid JSON.** A result that parses as JSON (for example the shell's `{"stdout", "stderr", "exit_code"}`, `glob`'s `{"files": [...]}`, `grep`'s matches, or an MCP list) is shrunk to the room it has:
+    - **Object:** fields small enough to keep whole are kept whole. The room left is split equally among the larger fields (each is bigger than an equal share), and each is shrunk to its share. So two large shell streams both keep their head and tail, and a slightly larger stderr never loses most of what it kept.
+      When the object has so many fields that a share would be smaller than two markers, fields are dropped from the middle in sorted key order, like array elements. The first fields up to about 70% of the room and the last up to about 30% are kept. A boundary field too big for its side is shrunk rather than skipped. One marker field with key `"…"` stands for the dropped fields; `…` sorts after every ASCII key, so it usually appears last in the output.
+    - **String:** cut as text, keeping head and tail around a marker.
+    - **Array:** the first elements, up to about 70% of its room, and the last, up to about 30%, are kept, with one marker string element in between. An element too big for its share is itself shrunk, recursively, rather than dropped, so nested and grouped results keep something from each end.
+      - When one side would take every remaining element (for example a one-element array, the shape of an MCP result's `content`), it gets the whole room.
+      - The marker element appears only when elements were dropped, and its N counts only the dropped elements, because a shrunk element reports its own cut. So the markers' N values add up to what was really removed.
+      - **Element sizes add up to the array's size.** Measured alone, a short string costs more tokens than it does inside the array (a `","` between two strings is one token), so summing elements measured alone over-counts a long list of short strings by 20–25% (`glob`'s paths, `grep`'s matches). The element sizes used to fill the head and tail are adjusted so that they add up exactly to the array's own measured size, less its brackets: the difference is spread in equal whole-token shares, with the remainder spread one token at a time, so the sum is exact (an element's size never goes below 1). Scaling in proportion was tried and under-counted the cheap early elements, so the head took more than its room. The marker's N is the size of the dropped elements measured together as one array, so it doesn't depend on the adjustment. Then N is within about 10% of what was really removed, also for long lists of single characters or short words, and for paths and matches the head and tail fill about 90% or more of the room.
+      - **Nothing dropped, one element shrunk.** When every element is kept and the head had to shrink one of them (for example an MCP `content` of one large text block and a small footer block), the shrunk element gets all the room the other elements leave, not only the head's 70%.
+      - **Each element is shrunk at most once per level.** The room an element gets is decided before it is shrunk: when the elements after it fit the tail whole, it gets all the room they leave, at once. Shrinking an element and then shrinking it again with more room doubles the work at every nesting level, so a 12-deep result would take minutes. A 12-deep single-element chain, or 8 levels of `[element, small footer]`, around a 20K-token string at a 16K cap is shrunk in under 5 seconds in a debug build.
+    - **Numbers, booleans and null** are kept.
+    - The result is valid JSON for caps from about 1,500 tokens, unless a single object key is itself larger than the cap (keys are never cut). This was measured, not proven: in a sweep of 12 shapes, caps from 1,500 to 20,000 never fell back. Below that, a shrunk element or field sometimes can't fit the marker plus some of its own content, and the result is then cut as plain text, still within the cap. Typical caps are far larger: a quarter of a 32K window's budget is about 7,000 tokens.
+    - Each level measures its children once, so the cost of shrinking is about the result's size times its nesting depth. Tool results nest a few levels: an MCP result with a 100K-token text at 5 levels takes about 0.4 s in a release build. A faster bottom-up measurement is left for later.
+    - **Known limits, not fixed in P0-C:**
+      - Re-cutting an object that already has a `…` field (a session loaded with a smaller cap) keeps the older marker, so the second cut isn't counted in it.
+      - An object with many medium fields, each larger than its equal share (for example 100 fields of 200 tokens at a 16K cap), gets a marker in every field, so markers can take close to half the output.
+      - A string's N counts its raw text, not its escaped JSON, so for JSON text inside an MCP block N is about 80–90% of what was removed.
+  - **Cut or not is decided by the cap, never by content.** A result whose text happens to contain the marker text, for example a file of Hone's own source or a saved session, is cut like any other, and it isn't counted as cut unless Hone cut it.
 - **C3 Ordering:**
   - redaction runs before the cut, and the redaction note stays;
-  - the cut applies to every tool result, whether built-in, MCP, `memory_write` or error, in both the parallel and the sequential dispatch path.
+  - the cut applies to every tool result, whether built-in, MCP, `memory_write` or error, in both the parallel and the sequential dispatch path;
+  - one tool message never goes over the cap. When a guard note or auto-read is appended to a call's own result, the auto-read gives up room first: it is cut to what the call's result and the guard's hint leave, so the read's header survives. The combined message is then capped as a final safety.
+  - Tool messages loaded through `LoadHistory`, for example from sessions saved before this change, are capped as they are loaded, by the same JSON-aware rule. The next save stores the cut version, as compression and trimming already do; the CHANGELOG says so.
+  - The guard auto-read is cut once, to the room left by the call's own result, so its one marker states the real amount, and the cut is counted.
+  - The orchestrator's merge prompt is not a tool result and stays out of scope; the PR body says so.
 - **C4 Configuration:**
   - `[context] tool_result_max_share`, default `0.25`, allowed range `0.05` to `0.9`;
-  - a project file can only lower it.
-- **C5 It is visible.** Each cut logs `tracing::info!` with the tool name and the tokens before and after. `ContextReceipt` gains `tool_results_cut: u32` (serde default `0`) for the request that carried the cut results.
+  - a project file can only lower it;
+  - it is shown in `hone strategies` with its origin, and it is part of `hone eval`'s strategy ids, like `calibrate_tokens`.
+- **C5 It is visible.**
+  - Each cut logs `tracing::info!` with the tool name and the tokens before and after.
+  - `ContextReceipt` gains `tool_results_cut: u32` (serde default `0`): the number of tool messages in that request that Hone cut in this run. A result cut by an earlier run and loaded on resume isn't counted.
+  - The count is tracked per stored message, so a provider that reuses tool-call ids (Ollama's `call_{name}`) doesn't make later uncut results count. A history dedup pointer to a cut result counts as cut.
 
 ## Not in P0
 

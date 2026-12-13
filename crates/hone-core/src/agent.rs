@@ -28,6 +28,7 @@ use crate::memory_format::format_memory_body;
 use crate::memory_worthy::MemoryCandidate;
 use crate::metrics::{ContextMetrics, MetricsSnapshot};
 use crate::plan_mode::{AgentMode, PlanModeStore, SavedPlan, read_only_registry, slugify};
+use crate::result_cap::{ResultCap, cap_json, cap_stored, cap_text};
 /// What one gathered source returned this turn.
 struct GatheredSource {
     name: String,
@@ -193,12 +194,21 @@ enum PolicyVerdict {
 /// Tool-result text for calls that never ran because the turn was cancelled.
 const CANCELLED_REASON: &str = "(cancelled): the turn was cancelled before this tool ran";
 
+/// A guard auto-read: the (redacted) file content and what goes before it.
+struct GuardRead {
+    /// SECURITY prefix and the guard line.
+    prefix: String,
+    value: Value,
+    redacted: usize,
+}
+
 /// Notes the guards attach to one call's own tool result, so the history never
 /// holds a tool message with an id the model did not issue.
 struct GuardNotes {
     call_id: String,
-    /// The read-before-edit guard's read (SECURITY prefix, guard line, content).
-    read: Option<String>,
+    /// The read-before-edit guard's read, uncut: it is cut once, to the room the
+    /// call's own result leaves, when the notes join that result.
+    read: Option<GuardRead>,
     /// The edit-streak hint.
     hint: Option<String>,
 }
@@ -547,27 +557,53 @@ fn event_result(redact: bool, value: Value) -> Value {
 
 /// The one place a tool result becomes a model-visible message. With `redact` set,
 /// secret-shaped values are replaced and a note says how many.
-fn tool_result_message(redact: bool, id: String, prefix: &str, body: ToolText) -> Message {
-    let (content, redacted) = match body {
+fn tool_result_message(
+    redact: bool,
+    id: String,
+    prefix: &str,
+    body: ToolText,
+    cap: &ResultCap,
+) -> (Message, bool) {
+    // Redaction first; the cut then works on what the model would see.
+    enum Body {
+        Json(Value),
+        Text(String),
+    }
+    let (body, redacted) = match body {
         ToolText::Json(v) if redact => {
             let (v, n) = redact_json(&v);
-            (serde_json::to_string(&v).unwrap_or_default(), n)
+            (Body::Json(v), n)
         }
-        ToolText::Json(v) => (serde_json::to_string(&v).unwrap_or_default(), 0),
-        ToolText::Shown(v, n) => (serde_json::to_string(&v).unwrap_or_default(), n),
+        ToolText::Json(v) => (Body::Json(v), 0),
+        ToolText::Shown(v, n) => (Body::Json(v), n),
         ToolText::Text(t) if redact => {
             let r = redact_secrets(&t);
             let n = r.count;
-            (r.text.into_owned(), n)
+            (Body::Text(r.text.into_owned()), n)
         }
-        ToolText::Text(t) => (t, 0),
+        ToolText::Text(t) => (Body::Text(t), 0),
     };
     let note = if redacted > 0 {
         format!("\n[hone: redacted {redacted} secret-shaped value(s) from this output]")
     } else {
         String::new()
     };
-    Message::tool_result(id, format!("{prefix}{content}{note}"))
+    // The whole message stays within the cap: the prefix and the note take their share.
+    let around = estimate_text_tokens(prefix)
+        .saturating_add(estimate_text_tokens(&note))
+        .saturating_sub(8);
+    let cap = ResultCap {
+        tokens: cap.tokens.saturating_sub(around).max(1),
+        ..cap.clone()
+    };
+    let (content, cut) = match body {
+        Body::Json(v) => cap_json(v, &cap),
+        Body::Text(t) => cap_text(t, &cap),
+    };
+    (
+        Message::tool_result(id, format!("{prefix}{content}{note}")),
+        cut,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -740,6 +776,10 @@ pub struct Agent {
     token_ratios: HashMap<String, f32>,
     /// Per-message cl100k counts by message hash, for calibration.
     estimate_cache: HashMap<String, u32>,
+    /// Tool name by call id, for the tool-result log.
+    call_names: HashMap<String, String>,
+    /// Content hashes of the stored tool messages that were cut to the cap.
+    cut_results: HashSet<u64>,
 }
 
 /// Candidates asked of the semantic recall: more than the 5 used, because
@@ -943,6 +983,8 @@ impl Agent {
             context_window_override,
             token_ratios: HashMap::new(),
             estimate_cache: HashMap::new(),
+            call_names: HashMap::new(),
+            cut_results: HashSet::new(),
         }
     }
 
@@ -1074,6 +1116,46 @@ impl Agent {
             .iter()
             .map(|m| of(m.as_str()))
             .fold(of(self.config.model.as_str()), f32::max)
+    }
+
+    /// The cap on one tool result: `floor(tool_result_max_share x request budget)`
+    /// in Hone's own tokens. The budget already carries the calibration ratio, so
+    /// the ratio is applied once. Computed when the result is added.
+    fn result_cap(&self) -> ResultCap {
+        let share = self.strategies.tool_result_max_share;
+        ResultCap {
+            tokens: ((self.request_budget() as f32 * share) as u32).max(1),
+            percent: (share * 100.0).round() as u32,
+            tool: String::new(),
+        }
+    }
+
+    /// [`Agent::result_cap`] for the result of tool call `id` (its tool's name is
+    /// used in the log).
+    fn result_cap_for(&self, id: &str) -> ResultCap {
+        ResultCap {
+            tool: self.call_names.get(id).cloned().unwrap_or_default(),
+            ..self.result_cap()
+        }
+    }
+
+    /// How many tool-result messages of a request were cut to the cap, a history
+    /// dedup pointer to a cut result included.
+    fn count_cut_results(&self, messages: &[Message]) -> u32 {
+        if self.cut_results.is_empty() {
+            return 0;
+        }
+        messages
+            .iter()
+            .filter(|m| matches!(m.role, hone_proto::Role::Tool))
+            .filter(|m| {
+                let text = m.content.as_text();
+                self.cut_results
+                    .contains(&crate::context::hash_content(&text))
+                    || crate::result_cap::dedup_pointer_hash(&text)
+                        .is_some_and(|h| self.cut_results.contains(&h))
+            })
+            .count() as u32
     }
 
     /// Hone's estimate of `request`: every message's text and tool calls plus the
@@ -1859,14 +1941,41 @@ impl Agent {
     /// edit-streak hint), so the history only ever holds results for ids the
     /// model issued and a compressed old result still starts with its outcome.
     fn add_call_result(&mut self, redact: bool, id: String, prefix: &str, body: ToolText) {
-        let own = tool_result_message(redact, id.clone(), prefix, body);
+        let cap = self.result_cap_for(&id);
+        let (own, mut cut) = tool_result_message(redact, id.clone(), prefix, body, &cap);
         let message = match self.guard_notes.take() {
             Some(notes) if notes.call_id == id => {
-                let mut text = own.content.as_text();
-                for part in [notes.read, notes.hint].into_iter().flatten() {
+                let mut text = own.content.as_text().to_string();
+                // The notes join the call's own result and the message as a whole stays
+                // within the cap: the guard read gives up what the result and the hint
+                // leave of it, so the result and the read's header survive.
+                // Cut once: the room left by the result and the hint, never less than
+                // the read's header and a marker's worth.
+                let mut read = None;
+                if let Some(r) = notes.read {
+                    let used = estimate_text_tokens(&text)
+                        .saturating_add(notes.hint.as_deref().map_or(0, estimate_text_tokens));
+                    let room = cap.tokens.saturating_sub(used).saturating_sub(8).max(1);
+                    let (block, c) = tool_result_message(
+                        redact,
+                        String::new(),
+                        &r.prefix,
+                        ToolText::Shown(r.value, r.redacted),
+                        &ResultCap {
+                            tokens: room,
+                            ..cap.clone()
+                        },
+                    );
+                    cut |= c;
+                    read = Some(block.content.as_text().to_string());
+                }
+                for part in [read, notes.hint].into_iter().flatten() {
                     text.push_str("\n\n");
                     text.push_str(&part);
                 }
+                // Whatever is still over (a tiny cap) is cut as one text.
+                let (text, cut_all) = cap_text(text, &cap);
+                cut |= cut_all;
                 Message::tool_result(id, text)
             }
             other => {
@@ -1874,6 +1983,17 @@ impl Agent {
                 own
             }
         };
+        self.store_tool_message(message, cut);
+    }
+
+    /// Add a tool-result message to the history, and remember it when it was cut
+    /// (by the hash of its stored content, so a provider that reuses tool-call ids
+    /// does not make a later uncut result count).
+    fn store_tool_message(&mut self, message: Message, cut: bool) {
+        if cut {
+            self.cut_results
+                .insert(crate::context::hash_content(&message.content.as_text()));
+        }
         self.context.add_message(message);
     }
 
@@ -2009,12 +2129,15 @@ impl Agent {
         }
         for c in calls {
             if !answered.contains(&c.id) {
-                self.context.add_message(tool_result_message(
+                let cap = self.result_cap_for(&c.id);
+                let (message, cut) = tool_result_message(
                     redact,
                     c.id.clone(),
                     "",
                     ToolText::Text(reason.to_owned()),
-                ));
+                    &cap,
+                );
+                self.store_tool_message(message, cut);
             }
         }
     }
@@ -2510,6 +2633,7 @@ impl Agent {
                     &mut self.receipt_history,
                 );
                 receipt.token_ratio = fit_ratio;
+                receipt.tool_results_cut = self.count_cut_results(&request.messages);
                 self.keep_receipt(&receipt, &turn_trace).await;
                 let _ = events.send(AgentEvent::ContextAssembled { receipt }).await;
             }
@@ -2607,6 +2731,10 @@ impl Agent {
                     }
 
                     ProviderEvent::ToolCall(call) => {
+                        if self.call_names.len() > 1_000 {
+                            self.call_names.clear();
+                        }
+                        self.call_names.insert(call.id.clone(), call.name.clone());
                         pending_tool_calls.push(call);
                     }
 
@@ -2900,12 +3028,15 @@ impl Agent {
                                         cache_hit: false,
                                     })
                                     .await;
-                                self.context.add_message(tool_result_message(
+                                let cap = self.result_cap_for(&call_item.id.clone());
+                                let (message, cut) = tool_result_message(
                                     redact,
                                     call_item.id.clone(),
                                     "",
                                     ToolText::Text(format!("(blocked by hook): {msg}")),
-                                ));
+                                    &cap,
+                                );
+                                self.store_tool_message(message, cut);
                                 ordered_batch.push((
                                     call_item,
                                     Some(Err(AgentError::Internal {
@@ -3073,12 +3204,15 @@ impl Agent {
                                     }
                                 }
 
-                                self.context.add_message(tool_result_message(
+                                let cap = self.result_cap_for(&call.id.clone());
+                                let (message, cut) = tool_result_message(
                                     redact,
                                     call.id.clone(),
                                     prefix,
                                     ToolText::Shown(value, redacted_count),
-                                ));
+                                    &cap,
+                                );
+                                self.store_tool_message(message, cut);
                             }
                             Err(AgentError::ToolNotFound { name }) => {
                                 // The error text carries the model's own tool name.
@@ -3086,12 +3220,15 @@ impl Agent {
                                 let err_val = serde_json::json!({
                                     "error": format!("tool '{name}' not found")
                                 });
-                                self.context.add_message(tool_result_message(
+                                let cap = self.result_cap_for(&call.id.clone());
+                                let (message, cut) = tool_result_message(
                                     redact,
                                     call.id.clone(),
                                     "",
                                     ToolText::Json(err_val),
-                                ));
+                                    &cap,
+                                );
+                                self.store_tool_message(message, cut);
                             }
                             // A tool task panicked — treat it as a non-fatal tool
                             // error so the model can be informed and the turn can
@@ -3099,12 +3236,15 @@ impl Agent {
                             // by dispatch_parallel with is_error: true.
                             Err(AgentError::Internal { ref detail }) => {
                                 let err_val = serde_json::json!({ "error": detail });
-                                self.context.add_message(tool_result_message(
+                                let cap = self.result_cap_for(&call.id.clone());
+                                let (message, cut) = tool_result_message(
                                     redact,
                                     call.id.clone(),
                                     "",
                                     ToolText::Json(err_val),
-                                ));
+                                    &cap,
+                                );
+                                self.store_tool_message(message, cut);
                             }
                             // A failing tool is a result the model can react to, not
                             // a turn failure. dispatch_parallel already sent the
@@ -3405,16 +3545,14 @@ impl Agent {
                                                     span_kind: SpanKind::ToolCall,
                                                 });
                                             }
-                                            let block = tool_result_message(
-                                                redact,
-                                                String::new(),
-                                                &format!(
+                                            let call_id = pending_tool_calls[i].id.clone();
+                                            let read = Some(GuardRead {
+                                                prefix: format!(
                                                     "{security}(guard: auto-read '{file_path}' before edit)\n"
                                                 ),
-                                                ToolText::Shown(value, redacted_count),
-                                            );
-                                            let call_id = pending_tool_calls[i].id.clone();
-                                            let read = Some(block.content.as_text());
+                                                value,
+                                                redacted: redacted_count,
+                                            });
                                             match self.guard_notes.as_mut() {
                                                 Some(n) if n.call_id == call_id => n.read = read,
                                                 _ => {
@@ -4515,8 +4653,10 @@ impl AgentHandle {
                         // A resumed session starts a fresh write cap; the tools it
                         // used still count as untrusted content in context.
                         agent.memory_writes = 0;
+                        let mut loaded_names: HashMap<String, String> = HashMap::new();
                         for msg in messages {
                             for call in &msg.tool_calls {
+                                loaded_names.insert(call.id.clone(), call.name.clone());
                                 agent.note_untrusted_source(&call.name);
                             }
                             // A resumed turn that carried retrieved documents.
@@ -4524,6 +4664,25 @@ impl AgentHandle {
                                 && msg.content.as_text().contains(crate::retrieval::FRAMING)
                             {
                                 agent.note_untrusted_label("retrieved documents");
+                            }
+                            // A tool message from an older session is capped as it loads:
+                            // shrunk as JSON when it parses as JSON.
+                            if msg.role == hone_proto::Role::Tool {
+                                let id = msg.tool_call_id.clone().unwrap_or_default();
+                                let cap = ResultCap {
+                                    tool: loaded_names.get(&id).cloned().unwrap_or_default(),
+                                    ..agent.result_cap()
+                                };
+                                let (text, cut) =
+                                    cap_stored(msg.content.as_text().to_string(), &cap);
+                                if cut {
+                                    let msg = Message {
+                                        content: hone_proto::Content::Text(text),
+                                        ..msg
+                                    };
+                                    agent.store_tool_message(msg, true);
+                                    continue;
+                                }
                             }
                             agent.context.add_message(msg);
                         }

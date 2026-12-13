@@ -8156,6 +8156,7 @@ mod tui_panic_restore_tests {
             history_len: 0,
             history_root: String::new(),
             token_ratio: 1.0,
+            tool_results_cut: 0,
         }
     }
 

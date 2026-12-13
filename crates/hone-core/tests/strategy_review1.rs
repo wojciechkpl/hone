@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use hone_config::resolve::ConfigLayer;
 use hone_config::strategy::{Flags, StrategySelection};
+use hone_core::Agent;
 use hone_core::strategy::{ResolvedStrategies, StrategyDeps, StrategyRegistry};
-use hone_core::{Agent, estimate_text_tokens};
 use hone_proto::{AgentEvent, ContextReceipt, Slot, sha256_hex};
 use receipts_support::*;
 use serde_json::json;
@@ -31,8 +31,28 @@ fn no_inject() -> Flags {
 fn resolve(user: Option<&str>, project: Option<&str>) -> Arc<ResolvedStrategies> {
     let u = user.map(|t| ConfigLayer::from_toml(USER, t).unwrap());
     let p = project.map(|t| ConfigLayer::from_toml(PROJECT, t).unwrap());
-    let sel =
+    resolve_with(u, p, false)
+}
+
+/// The S11 tests are about the budget only. They overshoot it with several results each under
+/// the P0-C cap, so older results must not be compressed away: they use the trim-only compactor
+/// (it still trims and still has the emergency check).
+fn resolve_budget(user: Option<&str>, project: Option<&str>) -> Arc<ResolvedStrategies> {
+    let u = user.map(|t| ConfigLayer::from_toml(USER, t).unwrap());
+    let p = project.map(|t| ConfigLayer::from_toml(PROJECT, t).unwrap());
+    resolve_with(u, p, true)
+}
+
+fn resolve_with(
+    u: Option<ConfigLayer>,
+    p: Option<ConfigLayer>,
+    trim_only: bool,
+) -> Arc<ResolvedStrategies> {
+    let mut sel =
         StrategySelection::from_sources(u.as_ref(), p.as_ref(), &|_| None, &no_inject()).unwrap();
+    if trim_only {
+        sel.compactor.value = "trim-only".to_owned();
+    }
     Arc::new(
         StrategyRegistry::with_builtins()
             .build(&sel, &StrategyDeps::default())
@@ -58,69 +78,92 @@ async fn run_agent(
 
 // ---- S11: a project budget_ratio is a cap ---------------------------------------------------------------
 
-/// Tools offered on the last request after one huge read (~70k tokens): the model
-/// `mock:test` has a 128k window and a default ratio of 0.5 (64k budget), so a
-/// 0.5 budget forces the emergency call (no tools) and a 0.6 budget (76.8k) does not.
-async fn last_request_tools(s: Arc<ResolvedStrategies>, reps: u64) -> usize {
-    let (_, provider, _) = run_agent(
-        s,
-        vec![vec![call(
-            "big",
-            "read_file",
-            json!({ "tag": "big", "reps": reps }),
-        )]],
-        "read it",
-    )
-    .await;
-    provider.request(provider.request_count() - 1).tools.len()
+/// The stored history's size (`Agent::context_token_count`, which is `min(stored, request budget)`)
+/// after 70 results of about 1.5K tokens each: far more than any candidate budget (38.4K, 64K
+/// or 76.8K), so the stored history sits at the budget in force, trimmed to it as results arrive.
+/// (P0-C caps one result at a quarter of the budget, so one huge read can no longer be used.)
+/// The trim-only compactor keeps older results from being compressed away.
+async fn stored_after_a_long_read(s: Arc<ResolvedStrategies>) -> u32 {
+    let rounds = (0..70)
+        .map(|i| {
+            vec![call(
+                &format!("r{i}"),
+                "read_file",
+                json!({ "tag": format!("r{i}"), "reps": 300 }),
+            )]
+        })
+        .collect();
+    let (agent, _, _) = run_agent(s, rounds, "read it").await;
+    agent.context_token_count()
+}
+
+/// `stored` sits at `budget`: at most the budget, and within a few K of it (trimming drops whole
+/// results). The budgets under test are at least 12K apart, so this leaves about a 10K margin.
+fn at_budget(stored: u32, budget: u32) -> bool {
+    stored <= budget && stored + 4_000 >= budget
 }
 
 #[tokio::test]
 async fn test_s11_a_project_ratio_above_the_model_default_should_not_raise_the_budget() {
-    let reps = 14_000;
+    let control_default = stored_after_a_long_read(resolve_budget(None, None)).await;
     assert!(
-        estimate_text_tokens(&long_output("big", reps as usize)) > 64_000,
-        "the scenario overshoots the default 64k budget"
+        at_budget(control_default, 64_000),
+        "control: the default 0.5 budget is 64K: {control_default}"
+    );
+    let control_user = stored_after_a_long_read(resolve_budget(
+        Some("[context]\nbudget_ratio = 0.6\n"),
+        None,
+    ))
+    .await;
+    assert!(
+        at_budget(control_user, 76_800),
+        "control: a USER 0.6 really raises the budget to 76.8K: {control_user}"
     );
 
-    let control_default = last_request_tools(resolve(None, None), reps).await;
-    assert_eq!(
-        control_default, 0,
-        "control: the default 0.5 budget forces the emergency call"
-    );
-    let control_user = last_request_tools(resolve(Some("[context]\nbudget_ratio = 0.6\n"), None), reps).await;
+    let project = stored_after_a_long_read(resolve_budget(
+        None,
+        Some("[context]\nbudget_ratio = 0.6\n"),
+    ))
+    .await;
     assert!(
-        control_user > 0,
-        "control: a USER 0.6 really raises the budget past this read"
-    );
-
-    let project = last_request_tools(resolve(None, Some("[context]\nbudget_ratio = 0.6\n")), reps).await;
-    assert_eq!(
-        project, 0,
-        "a project 0.6 is a cap: min(0.5, 0.6) = 0.5, the same as no project value"
+        at_budget(project, 64_000),
+        "a project 0.6 is a cap: min(0.5, 0.6) = 0.5, the same as no project value: {project}"
     );
 }
 
 #[tokio::test]
 async fn test_s11_a_project_ratio_below_the_default_should_still_lower_the_budget() {
-    // ~45k tokens fit the default 64k budget but not 0.3 * 128k = 38.4k.
-    let reps = 9_000;
-    assert!(last_request_tools(resolve(None, None), reps).await > 0, "control");
+    let control = stored_after_a_long_read(resolve_budget(None, None)).await;
+    assert!(at_budget(control, 64_000), "control: {control}");
 
-    let lowered = last_request_tools(resolve(None, Some("[context]\nbudget_ratio = 0.3\n")), reps).await;
+    let lowered = stored_after_a_long_read(resolve_budget(
+        None,
+        Some("[context]\nbudget_ratio = 0.3\n"),
+    ))
+    .await;
 
-    assert_eq!(lowered, 0, "a project file can lower the budget");
+    assert!(
+        at_budget(lowered, 38_400),
+        "a project file can lower the budget to 0.3 x 128K = 38.4K: {lowered}"
+    );
 }
 
 #[tokio::test]
 async fn test_s11_the_effective_ratio_should_be_the_smaller_of_user_and_project() {
-    // user 0.6 + project 0.5: min = 0.5 -> the 70k read overshoots.
-    let reps = 14_000;
-    let s = resolve(Some("[context]\nbudget_ratio = 0.6\n"), Some("[context]\nbudget_ratio = 0.5\n"));
-    assert_eq!(last_request_tools(s, reps).await, 0);
+    // user 0.6 + project 0.5: min = 0.5 -> 64K.
+    let s = resolve_budget(
+        Some("[context]\nbudget_ratio = 0.6\n"),
+        Some("[context]\nbudget_ratio = 0.5\n"),
+    );
+    let both = stored_after_a_long_read(s).await;
+    assert!(at_budget(both, 64_000), "{both}");
     // user 0.5 + project 0.6: min = 0.5, the project cannot lift the user's value.
-    let s = resolve(Some("[context]\nbudget_ratio = 0.5\n"), Some("[context]\nbudget_ratio = 0.6\n"));
-    assert_eq!(last_request_tools(s, reps).await, 0);
+    let s = resolve_budget(
+        Some("[context]\nbudget_ratio = 0.5\n"),
+        Some("[context]\nbudget_ratio = 0.6\n"),
+    );
+    let both = stored_after_a_long_read(s).await;
+    assert!(at_budget(both, 64_000), "{both}");
 }
 
 // ---- S17: trim-only keeps the phase tracker -------------------------------------------------------------------
@@ -177,8 +220,16 @@ fn first_receipt(events: &[AgentEvent]) -> ContextReceipt {
 async fn test_s21_the_history_block_should_name_the_compactor_with_the_phase_param() {
     for (toml, name, params) in [
         ("", "graduated", r#"{"phase":false}"#),
-        ("[context.graduated]\nphase = true\n", "graduated", r#"{"phase":true}"#),
-        ("[context]\ncompactor = \"trim-only\"\n", "trim-only", r#"{"phase":false}"#),
+        (
+            "[context.graduated]\nphase = true\n",
+            "graduated",
+            r#"{"phase":true}"#,
+        ),
+        (
+            "[context]\ncompactor = \"trim-only\"\n",
+            "trim-only",
+            r#"{"phase":false}"#,
+        ),
     ] {
         let (_, _, events) = run_agent(resolve(Some(toml), None), vec![], "hello").await;
 
@@ -196,7 +247,6 @@ async fn test_s21_the_history_block_should_name_the_compactor_with_the_phase_par
         );
     }
 }
-
 
 #[tokio::test]
 async fn test_s21_trim_only_should_report_phase_off_whatever_the_phase_setting() {
