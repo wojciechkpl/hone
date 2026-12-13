@@ -496,7 +496,8 @@ async fn test_s7_trim_only_should_neither_dedup_nor_compress() {
 async fn test_s7_trim_only_should_still_trim_to_fit_the_budget() {
     // budget_ratio 0.016 gives a 2048-token budget; a huge result overshoots it.
     // tool_result_max_share 0.9: the result must be able to overshoot the budget (P0-C caps it).
-    let toml = "[context]\ncompactor = \"trim-only\"\nbudget_ratio = 0.016\ntool_result_max_share = 0.9\n";
+    let toml =
+        "[context]\ncompactor = \"trim-only\"\nbudget_ratio = 0.016\ntool_result_max_share = 0.9\n";
     let mut rounds: Vec<_> = (1..=5).map(|i| vec![read(&format!("s{i}"))]).collect();
     rounds.push(vec![call(
         "big",
