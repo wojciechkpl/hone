@@ -1,0 +1,25 @@
+{
+ "dataset": "nebius/SWE-rebench-leaderboard",
+ "revision": "",
+ "resolved_revision": "34d5a58864acf91613740a09ec5d205228dcfa39",
+ "splits": [
+  "2026_03"
+ ],
+ "min_split": "2026_03",
+ "min_created": "2026-03-01",
+ "n": 60,
+ "seed": 20261109,
+ "method": "hcbench.sampling.select_suite_a",
+ "eligible_count": 110,
+ "eligible_repos": 79,
+ "eligible_digest": "d48dffbf14e40ec04b987c06697636d4076a6535f5cd42cd9851b982984665fc",
+ "digest": "2a647e44fbef0ad72082fef6a408183faa51253d278ca93e92212df3e671bb43",
+ "python_version": "3.12.3",
+ "python_implementation": "CPython",
+ "datasets_version": "5.2.0",
+ "huggingface_hub_version": "2.7.0",
+ "grader": "SWE-rebench/SWE-bench-fork",
+ "created_at": "2026-12-13T00:15:24Z",
+ "excluded": {},
+ "run_digest": "2a647e44fbef0ad72082fef6a408183faa51253d278ca93e92212df3e671bb43"
+}

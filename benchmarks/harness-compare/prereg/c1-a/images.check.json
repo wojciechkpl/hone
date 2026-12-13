@@ -1,0 +1,422 @@
+{
+ "agentscope-ai__qwenpaw-3278": {
+  "ok": true,
+  "head": "4302189c43142b819f18b7ac7938d91ea05001f7",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "agronholm__anyio-1121": {
+  "ok": true,
+  "head": "cb245dba9883516f2ed4c23899de157183a1cb50",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "alibaba__opensandbox-816": {
+  "ok": true,
+  "head": "fb78091f947f62ae2c71a372af42425a764aacee",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "apache__iceberg-python-3295": {
+  "ok": true,
+  "head": "b67b7241690e05413f3cfea69287f897b0b2410e",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "astronomy-commons__hats-648": {
+  "ok": true,
+  "head": "3017cc4086087356ef9f5893200b79bdcbeddc3b",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "astronomy-commons__lsdb-1349": {
+  "ok": true,
+  "head": "ba11985ca7940dabb77d4f7db731d516e6527d47",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "astropy__astropy-19438": {
+  "ok": true,
+  "head": "352a52f2eb11f6d57145a877888a8b9a4d034af5",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "azure-samples__azure-search-openai-demo-3025": {
+  "ok": true,
+  "head": "7f704ea62ab717dd88b42fd5aabb05cbd09d92ff",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "beever-ai__beever-atlas-102": {
+  "ok": true,
+  "head": "f5e3777b2b441909b558a27b9ac24a6940268a5f",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "con__nwb2bids-347_interface": {
+  "ok": true,
+  "head": "f25c84d5cad92cb44ae4c3822d113e0315022fc2",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "conan-io__conan-19750": {
+  "ok": true,
+  "head": "6c9356b3e5bd75f7d7061a708785e80aaacb3b43",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "containers__ramalama-2487": {
+  "ok": true,
+  "head": "e0e961e651c8112b56d9b0d097050a4539075b69",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "copier-org__copier-2646": {
+  "ok": true,
+  "head": "e05ddfec08bc580d3e7b6a2a3e7cb18b6c761ba5",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "cs-si__eodag-2176": {
+  "ok": true,
+  "head": "a058e6c2c7fb082c80bc5015e495dade6c87ae1b",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "dagster-io__dagster-33605": {
+  "ok": true,
+  "head": "f8430dc7bf76bfab4f026165e5c5f821104298df",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "databricks__dbt-databricks-1428": {
+  "ok": true,
+  "head": "80e486c6dce6d10b13ef1705a8e9255bbc4a521b",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "delgan__loguru-1451": {
+  "ok": true,
+  "head": "2abeb0fa6d7be4b0455c6e0b580b1e9dab19005e",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "deltares__hydrolib-core-1049_interface": {
+  "ok": true,
+  "head": "d46486ed3c6bedb6ef63e803da6e2e4851d1d48b",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "destine-climate-dt__aqua-2768": {
+  "ok": true,
+  "head": "5b4681052abf8179571637466b45c49623858473",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "genericmappingtools__pygmt-4463": {
+  "ok": true,
+  "head": "babdfb5d56099ec124c978154cff29c010ce5517",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "geopython__pygeoapi-2338": {
+  "ok": true,
+  "head": "a1770a775133a8f131f1d0691d3cb7a93140011a",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "getmoto__moto-9903": {
+  "ok": true,
+  "head": "ee7a095c75c83ef407ff2a0bc33769efb72666a5",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "hiero-ledger__hiero-sdk-python-1914_interface": {
+  "ok": true,
+  "head": "93eed7c340fb65356c3a06ac78f74402c3a169af",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "holoviz__param-1117": {
+  "ok": true,
+  "head": "833c8f05f7a47fa1476620307ef7fd447c45e6fb",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "idaholab__montepy-933_interface": {
+  "ok": true,
+  "head": "fbc03d10eb552cf82acc788ef70d120adec8130c",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "itsdnns__docsight-437": {
+  "ok": true,
+  "head": "f478c6eeded6e97b3b1dafc55108522b6c693c3b",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "keras-team__keras-22330": {
+  "ok": true,
+  "head": "e0698d2c3351dfabf80bb0e3b867576c1e06c874",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "kubeflow__pipelines-13112": {
+  "ok": true,
+  "head": "98f5b7a300ee52d6c530b429558b718ade9fdb7a",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "line__line-bot-sdk-python-981_interface": {
+  "ok": true,
+  "head": "f0d222be1a25553005bff35c2ace82424a683fd9",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "marshmallow-code__marshmallow-2925_interface": {
+  "ok": true,
+  "head": "546be2f728faca68a88130a6406c20994355c853",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "meltano__meltano-9950": {
+  "ok": true,
+  "head": "2a7a073b14a54011caaaea2ea40d36e5d97220d6",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "mempalace__mempalace-1004": {
+  "ok": true,
+  "head": "ba30ab6951c0e19f3d23828d371dd2f5af0be783",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "microsoft__qcodes-8039": {
+  "ok": true,
+  "head": "fb48ab0c58eb2c144ab634d0b4209e70334c89ab",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "nesquena__hermes-webui-330_interface": {
+  "ok": true,
+  "head": "9c44d0cf3e7623937dc9c81f3f0562bafa668c6a",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "oemof__tespy-921": {
+  "ok": true,
+  "head": "28670b60d89b48d1879ada9056c37b982836e51d",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "olofk__fusesoc-776_interface": {
+  "ok": true,
+  "head": "d2e6e720222f57cb66d6c303a326d336c582aade",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "pallets-eco__wtforms-892_interface": {
+  "ok": true,
+  "head": "22fb0dc9cc57327e5a7ce620f59d7f6da1788343",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "pallets__click-3239": {
+  "ok": true,
+  "head": "60cad4ad6583bf885c62d6f4597f3555d1ee1a0f",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "pandas-dev__pandas-64797": {
+  "ok": true,
+  "head": "df120b666a19cbd3f6a8d65ae77a056c73c36b17",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "pdm-project__pdm-3759": {
+  "ok": true,
+  "head": "e96d535bb1bd64ac21575cf3490d64f737c6a668",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "pennylaneai__pennylane-9298": {
+  "ok": true,
+  "head": "4c31d796dcaa6f6ef96cc46b311f9171ea26102e",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "pgmpy__pgmpy-3137": {
+  "ok": true,
+  "head": "da98466c0a79cb416562e450d85699aedc10f422",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "pipecat-ai__pipecat-4283": {
+  "ok": true,
+  "head": "a8660aabfe3316b31f36d7c94559012069455f1f",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "psd-tools__psd-tools-593": {
+  "ok": true,
+  "head": "b185d66beb9055b567106e0b90d6d786c62e27b4",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "pycqa__isort-2491": {
+  "ok": true,
+  "head": "ae91dadf34951e316d5a81ffe7ac086952f1da65",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "pyinfra-dev__pyinfra-1679_interface": {
+  "ok": true,
+  "head": "185f7dbec96f8e1d5f7cfefe0f325f99ab73927a",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "pypa__build-1027": {
+  "ok": true,
+  "head": "27b67b2db1807f2547af670e4d14401a6605bf3b",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "pypa__twine-1309": {
+  "ok": true,
+  "head": "cab618fb122bb2d1e6c042f5bf0c5a8b8e2573bc",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "pypsa__pypsa-1653": {
+  "ok": true,
+  "head": "50bcbb8c1ba6319167a8bf0059cf18114b2f2eac",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "python-wheel-build__fromager-1124": {
+  "ok": true,
+  "head": "5fd5d20ff117279b938f003a5a0de18292fbbb83",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "reframe-hpc__reframe-3660_interface": {
+  "ok": true,
+  "head": "fcbd6df35be5e236cd2f47c5d7c8883928a098b3",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "scikit-learn__scikit-learn-33565": {
+  "ok": true,
+  "head": "b674d83af6280151e3d2e0674cc6b1cce6075dc2",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "sigma67__ytmusicapi-909_interface": {
+  "ok": true,
+  "head": "86bcd5d8890423240cecb331e19d347ab6b1c63c",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "sqlfluff__sqlfluff-7622": {
+  "ok": true,
+  "head": "ebcbcaeb8e619d67d676bd5089fde178c7a4d75f",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "stanfordnlp__dspy-9478_interface": {
+  "ok": true,
+  "head": "b7d573b8224b8e2e270523748e13f0836edc0576",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "sunpy__sunpy-8548_interface": {
+  "ok": true,
+  "head": "c961a1507a83b9dab24ccce12ab92a53b30359d7",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "ucfopen__canvasapi-716": {
+  "ok": true,
+  "head": "77ff5b248603db987e57f11a104767d4b790265a",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "vprusso__toqito-1538": {
+  "ok": true,
+  "head": "396ba18ba1fa3e2b8d4eed682562a454d85f5c91",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "zarr-developers__virtualizarr-979": {
+  "ok": true,
+  "head": "3194b095ede4abaa9d9d0daaa91a6f0424cc4a93",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ },
+ "zauberzeug__nicegui-5914": {
+  "ok": true,
+  "head": "b6c2d3dd191acb488427e8eae6ab2c868b547636",
+  "status": "",
+  "python": "3.13.13 | packaged by Anaconda, Inc. | (main, Apr 14 2026, 06:19:41) [GCC 14.3.0]",
+  "failed": []
+ }
+}
