@@ -209,21 +209,28 @@ fn shrink_array(items: &[Value], size: u32, room: u32, percent: u32) -> Value {
     // Each element measured alone, and its comma.
     let alone: Vec<u32> = items.iter().map(|e| sz(e) + 1).collect();
     // Inside the array an element costs less than alone (a `","` is one token, the
-    // quotes of two neighbours merge), by about the same amount for every element,
-    // so each size is lowered by an equal share of the difference: the sizes add up
-    // to the array's own size less its brackets.
-    let raw: i64 = alone.iter().map(|&a| a as i64).sum();
-    let per_element = (size.saturating_sub(2) as i64 - raw) / n.max(1) as i64;
+    // quotes of two neighbours merge), by about the same amount for every element:
+    // the difference is spread in equal whole-token shares, the remainder one token
+    // at a time, so the sizes add up to the array's own size less its brackets.
+    let raw: i64 = alone.iter().map(|&a| i64::from(a)).sum();
+    let count = n.max(1) as i64;
+    let diff = i64::from(size.saturating_sub(2)) - raw;
+    let (base, rem) = (diff.div_euclid(count), diff.rem_euclid(count));
     let sizes: Vec<u32> = alone
         .iter()
-        .map(|&a| (a as i64 + per_element).max(1) as u32)
+        .enumerate()
+        .map(|(i, &a)| (i64::from(a) + base + i64::from((i as i64) < rem)).max(1) as u32)
         .collect();
+    // suffix[i]: what elements i.. take together.
+    let mut suffix = vec![0u32; n + 1];
+    for i in (0..n).rev() {
+        suffix[i] = suffix[i + 1].saturating_add(sizes[i]);
+    }
     let all = room.saturating_sub(2);
     let usable = all.saturating_sub(marker_tokens(percent) + 1);
     let (head_room, tail_room) = (usable * 7 / 10, usable - usable * 7 / 10);
     let mut head: Vec<Value> = Vec::new();
     let mut head_used = 0u32;
-    let mut head_shrunk: Option<usize> = None;
     let mut next = 0usize;
     while next < n {
         let size = sizes[next];
@@ -237,8 +244,12 @@ fn shrink_array(items: &[Value], size: u32, room: u32, percent: u32) -> Value {
         // Too big for its share of the head: shrink it, don't drop it. The only
         // element left gets the whole room; a small element that merely does not
         // fit the rest stays out whole.
+        // The room is decided before the shrink, so an element is shrunk once: when
+        // the elements after it fit the tail whole, it gets all the room they leave.
         let left = if last {
             all.saturating_sub(head_used)
+        } else if suffix[next + 1] <= tail_room {
+            all.saturating_sub(head_used + suffix[next + 1])
         } else {
             head_room - head_used
         };
@@ -250,7 +261,6 @@ fn shrink_array(items: &[Value], size: u32, room: u32, percent: u32) -> Value {
                 percent,
             );
             head_used += sz(&part) + 1;
-            head_shrunk = Some(head.len());
             head.push(part);
             next += 1;
         }
@@ -258,7 +268,6 @@ fn shrink_array(items: &[Value], size: u32, room: u32, percent: u32) -> Value {
     }
     let mut tail: Vec<Value> = Vec::new(); // in reverse
     let mut tail_used = 0u32;
-    let mut tail_shrunk = false;
     let mut end = n;
     while end > next {
         let size = sizes[end - 1];
@@ -282,29 +291,16 @@ fn shrink_array(items: &[Value], size: u32, room: u32, percent: u32) -> Value {
                 percent,
             );
             tail.push(part);
-            tail_shrunk = true;
             end -= 1;
         }
         break;
     }
-    // Nothing dropped and one element shrunk to the head's share: it gets all the
-    // room the other elements leave.
-    if let (true, false, Some(i)) = (next == end, tail_shrunk, head_shrunk) {
-        let others: u32 = sizes
-            .iter()
-            .enumerate()
-            .filter(|&(j, _)| j != i)
-            .map(|(_, &s)| s)
-            .sum();
-        let left = all.saturating_sub(others).saturating_sub(1);
-        if left > sz(&head[i]) {
-            head[i] = shrink_sized(&items[i], alone[i] - 1, left, percent);
-        }
-    }
     let mut out = head;
     if next < end {
         // Only the dropped elements count: a shrunk element reports its own cut.
-        let removed: u32 = sizes[next..end].iter().sum();
+        // measured together, as one array, so the size adjustment doesn't enter.
+        let dropped = serde_json::to_string(&items[next..end]).unwrap_or_default();
+        let removed = estimate_text_tokens(&dropped).saturating_sub(6);
         out.push(Value::String(marker(removed, percent)));
     }
     out.extend(tail.into_iter().rev());
