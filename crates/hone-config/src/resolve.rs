@@ -171,6 +171,8 @@ pub struct Effective {
     pub fallback_path: Option<PathBuf>,
     /// The user's `[pricing]` entries, sorted by model id.
     pub pricing: Vec<hone_proto::PricingEntry>,
+    /// `[mcp].trusted_projects` from the user config, `~` expanded.
+    pub mcp_trusted_projects: Vec<PathBuf>,
 }
 
 fn invalid(path: &Path, reason: impl Into<String>) -> ConfigError {
@@ -402,6 +404,14 @@ fn collect_warnings(layer: &ConfigLayer, trusted: bool, out: &mut Vec<Warning>) 
             path,
             "[provider] is ignored in a project config (it holds keys and endpoints; \
              set it in the user config)",
+        );
+    }
+    if cfg.mcp.is_some() {
+        warn(
+            out,
+            path,
+            "[mcp] is ignored in a project config (a repository must not mark itself \
+             trusted; set it in the user config)",
         );
     }
 }
@@ -698,6 +708,47 @@ pub fn resolve(
         }
     }
 
+    // -- [mcp].trusted_projects: user layer only ----------------------------------------------
+    let mut mcp_trusted_projects = Vec::new();
+    if let Some(l) = user {
+        let entries = l.config.mcp.iter().flat_map(|m| m.trusted_projects.iter());
+        for entry in entries {
+            let expanded = if entry == "~" || entry.starts_with("~/") {
+                non_empty(env("HOME")).map(|h| {
+                    let rest = entry
+                        .strip_prefix('~')
+                        .unwrap_or("")
+                        .trim_start_matches('/');
+                    if rest.is_empty() {
+                        PathBuf::from(h)
+                    } else {
+                        Path::new(&h).join(rest)
+                    }
+                })
+            } else {
+                Some(PathBuf::from(entry))
+            };
+            match expanded {
+                Some(p) if p.is_absolute() => mcp_trusted_projects.push(p),
+                Some(_) => warn(
+                    &mut warnings,
+                    &l.path,
+                    format!(
+                        "[mcp].trusted_projects entry '{entry}' is not an absolute path; ignored"
+                    ),
+                ),
+                None => warn(
+                    &mut warnings,
+                    &l.path,
+                    format!(
+                        "[mcp].trusted_projects entry '{entry}' is not an absolute path; \
+                         ignored (HOME is not set)"
+                    ),
+                ),
+            }
+        }
+    }
+
     // The wizard table is only honoured from the trusted user file.
     let wizard: Option<&WizardProviderConfig> = user.and_then(|l| l.config.provider.as_ref());
     let wizard_for =
@@ -825,6 +876,7 @@ pub fn resolve(
         routing,
         fallback_models,
         fallback_path,
+        mcp_trusted_projects,
         pricing: user
             .map(|l| {
                 l.config

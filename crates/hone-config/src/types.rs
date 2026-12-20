@@ -153,6 +153,15 @@ pub struct WizardProviderConfig {
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
+/// The `[mcp]` table of the user config.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct McpTable {
+    /// Folders (and everything below them) whose `.hone/mcp.json` may load.
+    #[serde(default)]
+    pub trusted_projects: Vec<String>,
+}
+
 /// Top-level Hone configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -189,6 +198,10 @@ pub struct Config {
     /// The `[provider]` table written by `hone configure`.
     #[serde(default)]
     pub provider: Option<WizardProviderConfig>,
+
+    /// The `[mcp]` table: which project folders may load `.hone/mcp.json`.
+    #[serde(default)]
+    pub mcp: Option<McpTable>,
 
     /// The `[context]` table: context sources, skeleton, compactor, budget.
     #[serde(default)]
