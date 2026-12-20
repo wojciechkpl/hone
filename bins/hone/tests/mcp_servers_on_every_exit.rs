@@ -88,7 +88,8 @@ fn setup(base_url: &str, permissions: Option<&str>) -> Setup {
     write(
         &home.join(".config/hone/config.toml"),
         &format!(
-            "default_model = \"openai:dummy-model\"\n[providers.openai]\nbase_url = \"{base_url}\"\napi_key_env = \"HONE_TEST_PROVIDER_VAR\"\n"
+            "default_model = \"openai:dummy-model\"\n[providers.openai]\nbase_url = \"{base_url}\"\napi_key_env = \"HONE_TEST_PROVIDER_VAR\"\n[mcp]\ntrusted_projects = [\"{}\"]\n",
+            wd.display()
         ),
     );
     Setup {

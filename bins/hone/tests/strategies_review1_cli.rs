@@ -167,11 +167,17 @@ fn test_s15_an_unknown_exclude_kind_should_exit_two_before_any_server_or_model_c
         model.set_nonblocking(true).unwrap();
         let base = format!("http://{}", model.local_addr().unwrap());
         let raw = "[memory]\nexclude_kinds = [\"outcome\", \"bogus\"]\n";
+        // The project folder is trusted, so its MCP server would start if the
+        // config error did not stop hone first.
+        let trust = format!(
+            "\n[mcp]\ntrusted_projects = [\"{}\"]\n",
+            e.project.display()
+        );
         let cfg = if in_project {
-            e.user_config(&base, "");
+            e.user_config(&base, &trust);
             e.project_config(raw)
         } else {
-            e.user_config(&base, raw)
+            e.user_config(&base, &format!("{raw}{trust}"))
         };
         let pid_file = e.project.join("server.pid");
         let script = e.project.join("stubborn.py");
