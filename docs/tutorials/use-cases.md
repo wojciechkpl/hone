@@ -1169,7 +1169,7 @@ $ hone "Fix the typo in README.md line 42 and create a PR"
 
 **Setup Instructions:**
 
-1. Create `.hone/mcp.json`:
+1. Create `.hone/mcp.json` (and list the project folder in `[mcp] trusted_projects` in `~/.config/hone/config.toml`, or Hone skips the file):
 
 ```json
 {

@@ -187,6 +187,7 @@ Recent highlights. They are all in the `[Unreleased]` section of the [CHANGELOG]
   - Headless runs: `--approve <rule-id>` approves an `ask` rule in advance. A `deny` can't be lifted that way.
   - Built-in rules: `HONE_POLICY_BUILTINS=1` adds 39 rules (`.env` files, `~/.ssh`, cloud and package credentials, …) and redacts secrets in tool output.
   - With no permission files, nothing changes. See the [permissions guide](docs/permissions-and-sandbox.md).
+- **Project MCP servers only in folders you trust.** A repository's `.hone/mcp.json` starts its servers only when its folder is in `[mcp] trusted_projects` in `~/.config/hone/config.toml`. Elsewhere Hone skips the file and says so, and your own `~/.config/hone/mcp.json` wins a name clash.
 - **Approvals on every turn.** The TUI asks before edits and commands on every turn, and `--step` asks before each call. In a complex prompt or a `/plan` Run, the specialist workers ask too. The approval menu names the worker, and "always" covers the rest of the session.
 
 ```toml
@@ -300,7 +301,7 @@ See [routing and fallback](docs/configuration.md#routing-and-fallback).
 - **Kernel sandboxing** — Shell commands run under Seatbelt on macOS (enforced by default). On Linux 5.13+, Landlock enforcement is **opt-in** with `HONE_SANDBOX_ENFORCE=1` while it is validated: before November 2026 a bug meant Landlock was never applied to shell commands. Read allowlist: system and toolchain roots plus `HONE_SANDBOX_EXTRA_READ`. Also: path traversal prevention for file tools and command classification. No sandbox on other platforms.
 - **Memory encryption** — AES-256-GCM with Argon2id for encrypted memory storage. Opt-in at runtime via `--encrypted-memory` plus `HONE_MEMORY_PASSPHRASE`. A wrong or missing passphrase exits the binary non-zero rather than silently degrading. Each store persists its own random 16-byte salt (plus a version marker) as a sentinel memory record, so keys rotate per-vault and cannot be cross-replayed against a hardcoded constant.
 - **Typed memories with index-driven recall** — Memories carry a `kind` (`User`, `Feedback`, `Project`, `Reference`, `Outcome`, `Conversation`) and an optional one-line `description`. The system prompt embeds a budgeted `## Memory index`; the agent fetches bodies on demand via the `memory_read` tool. Recall ordering uses BM25 (k1=1.5, b=0.75) over content + description. Inspect or prune via `hone memory ls | show <id> | forget`.
-- **Layered tool architecture** — Native Rust layer (Layer 2) for zero-cost file/shell/git/LSP. MCP client for 70+ community extensions (Layer 1) with `.hone/mcp.json` config. Skills in markdown (Layer 3). Tool decorators for cost tracking and governance (Layer 4).
+- **Layered tool architecture** — Native Rust layer (Layer 2) for zero-cost file/shell/git/LSP. MCP client for 70+ community extensions (Layer 1) with `mcp.json` config; a project's `.hone/mcp.json` loads only in folders listed in `[mcp] trusted_projects`. Skills in markdown (Layer 3). Tool decorators for cost tracking and governance (Layer 4).
 - **Real LSP client** — Embedded stdio JSON-RPC bridges to rust-analyzer, pyright, typescript-language-server, gopls.
 - **SQLite storage** — sessions and memory live in SQLite (single-user, zero-ops). The code index (`hone-index`) is tree-sitter symbols in SQLite, searched by name; there is no pgvector or vector index.
 - **Adaptive memory** — Pattern learning across sessions. Hone remembers what worked, what failed, and why. Memory is local-first, private by default.
@@ -685,7 +686,8 @@ directory: `~/Library/Application Support/hone/` on macOS,
   `<project>/.hone/agents/`), the **Recipes** gallery (click to expand
   steps; "Use first step as prompt" prefills the chat input), and the
   **MCP marketplace** (7 curated servers; click "Install '<id>' to
-  .hone/mcp.json" to add an entry).
+  .hone/mcp.json" to add an entry; `hone` loads it once the folder is in
+  `[mcp] trusted_projects`).
 - **Sandbox policy viewer.** Read-only display of the active server
   policy + per-agent `sandbox:` overrides. Mode pill, network on/off,
   and rule lists for read / write / exec / domains / env.

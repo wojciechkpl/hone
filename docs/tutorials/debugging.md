@@ -79,6 +79,7 @@ RUST_LOG=hone_core::dispatcher=debug,hone_providers=debug,hone_mcp=info,hone_con
 ```
 
 Look for `tools=` in the request log — if the tools array is empty, hone didn't announce any. Common causes:
+- The tool comes from a project's `.hone/mcp.json`, and the folder isn't listed in `[mcp] trusted_projects`. Hone prints a `hone: warning:` line for this at start. See [MCP servers](../configuration.md#mcp-servers).
 - The tool comes from an MCP server that didn't start, or is `disabled`, in `mcp.json`. Hone skips the server and logs why, but with `RUST_LOG` unset only errors are shown: `hone_mcp=info` shows start failures and disabled servers, and `hone_config=warn` shows an `mcp.json` that failed to parse. See [MCP servers](../configuration.md#mcp-servers).
 - Tools are registered but the active provider has `supports_tools: false`.
 - The model's `system_prompt` says "you have no tools" — check the prompt template.

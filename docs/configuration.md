@@ -52,7 +52,7 @@ flowchart LR
 |---|---|---|---|
 | `~/.config/hone/config.toml`, `<cwd>/.hone/config.toml` | `hone` | TOML | **yes**: model, routing by complexity, fallback models, provider settings, session budget. `[sandbox]`, `[server]` and `daily_limit_usd` are not applied, and Hone warns when they are set ([details](#configtoml)) |
 | `~/.config/hone/permissions.toml`, `<cwd>/.hone/permissions.toml` | `hone`, `honed`, `hone-mcp-server` | TOML | **yes** ([Permissions](#permissions)) |
-| `~/.config/hone/mcp.json`, `<cwd>/.hone/mcp.json` | `hone` | JSON (Claude Code compatible) | **yes** ([MCP servers](#mcp-servers)) |
+| `~/.config/hone/mcp.json`, `<cwd>/.hone/mcp.json` | `hone` | JSON (Claude Code compatible) | **yes**; the project file only in folders listed in `[mcp] trusted_projects` ([MCP servers](#mcp-servers)) |
 | `~/.config/hone/HONE.md`, `<project root>/HONE.md`, `<cwd>/HONE.md` | `hone` | Markdown | **yes** ([HONE.md](#honemd)) |
 | `~/.config/hone/agents/*.md`, `<project root>/.hone/agents/*.md` | `hone`, `honed` | Markdown + YAML front matter | **yes** ([Agents and commands](#custom-agents-and-slash-commands)) |
 | `~/.config/hone/commands/*.md`, `<project root>/.hone/commands/*.md` | `hone` TUI | Markdown | **yes** |
@@ -220,6 +220,7 @@ flowchart LR
 | `[[routing]]` | array of tables: `task` = `simple` / `medium` / `complex`, `model` = `anthropic:` / `openai:` / `ollama:` model | The model for turns of that complexity ([routing and fallback](#routing-and-fallback)). Another `task` is ignored with a warning, a CLI model too | allowed, and wins over the user file per task; announced at start as `hone: routing <tier> requests to <model> (from <path>)` |
 | `fallback_models` | array of `provider:model` strings (`anthropic:`, `openai:`, `ollama:`) | Models to try, in order, when the turn's model fails before answering ([routing and fallback](#routing-and-fallback)) | ignored, with a warning: a fallback is used without notice, so a repository could otherwise send your session to a provider it chose |
 | `[server]` | table | **Not applied.** `honed` takes its port argument, `HONE_BIND` and `HONE_AUTH_TOKEN` | |
+| `[mcp].trusted_projects` | array of folder paths, absolute or starting with `~` | Folders whose `.hone/mcp.json` Hone loads; a folder below a listed one counts too ([MCP servers](#mcp-servers)). A relative entry is ignored with a warning. `[mcp]` has no other key | ignored, with a warning: a repository must not mark itself trusted |
 
 `hone` prints one warning per start for every key it ignores or doesn't apply, on stderr
 as `hone: warning: <path>: <message>`. When the project file chose the model, it also
@@ -739,9 +740,21 @@ parse, and one entry that fails makes Hone skip the whole file, with only a warn
 | `timeout_ms` | `10000` | Per-request timeout: every call, tool calls included, gives up after it. `0` means no timeout |
 | `handshake_timeout_ms` | `timeout_ms` or 60000, whichever is larger | Timeout for the handshake at startup (an `npx -y …` server may download its package first). `0` means no timeout |
 
-The project file (`<cwd>/.hone/mcp.json`) wins over `~/.config/hone/mcp.json` when server
-names collide. A missing or malformed file, or a server that fails to start or doesn't
-finish its handshake in time, is logged and skipped. Servers start in parallel, so startup
+The project file (`<cwd>/.hone/mcp.json`) comes with the repository, so Hone loads it only
+when the folder you run Hone in is listed in `[mcp] trusted_projects` of the user
+`config.toml`, or lies below a listed folder:
+
+```toml
+[mcp]
+trusted_projects = ["~/work/my-project"]
+```
+
+In any other folder Hone doesn't read the file and prints a `hone: warning:` line naming
+it, so a cloned repository can't start its MCP servers. Paths are compared after resolving
+symlinks, and a folder below a listed one is trusted too: listing `~/work` trusts every
+repository under it. When a trusted project file names a server that
+`~/.config/hone/mcp.json` also names, your entry is used and Hone warns. A missing or
+malformed file, or a server that fails to start or doesn't finish its handshake in time, is logged and skipped. Servers start in parallel, so startup
 waits only for the slowest one: a server that hangs delays it by its handshake timeout
 while the others connect. On exit, servers are stopped in parallel; each gets up to 5 s
 before it is killed. On unix each server runs in its own process group, and when Hone
