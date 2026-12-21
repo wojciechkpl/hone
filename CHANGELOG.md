@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Changed: a project's MCP servers start only in folders you trust
+
+- **Before:** `hone` started every server in `.hone/mcp.json` of the folder it ran in, with no check, and a project entry replaced a server of the same name in `~/.config/hone/mcp.json`. Running `hone` in a cloned repository started whatever commands it listed.
+- **Now:** the project file is read only when the folder, or a folder above it, is listed in the new `[mcp] trusted_projects` of the user `config.toml` (absolute paths or `~/...`; compared after resolving symlinks). Elsewhere it is skipped with a `hone: warning:` line naming it. In a trusted folder, a name clash keeps your own entry, with a warning. A project `config.toml` can't trust itself: its `[mcp]` table is ignored with a warning.
+- **What to do:** if you rely on a project's `.hone/mcp.json`, add its folder:
+
+  ```toml
+  [mcp]
+  trusted_projects = ["~/work/my-project"]
+  ```
+
+- `honed`'s `HONE_WORKER_MCP_CONFIG` file is one you name yourself, so it loads as before.
+
 ### Changed: one tool result can no longer fill the context
 
 - **Before:** a tool result went into the context whole. One `read_file` of 172,415 characters overflowed a 65,536-token server window (vLLM answered 400), and shell output was not capped at all.

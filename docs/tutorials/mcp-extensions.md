@@ -17,6 +17,15 @@ Hone supports 70+ community MCP (Model Context Protocol) extensions, allowing yo
 }
 ```
 
+Hone loads a project's `.hone/mcp.json` only in folders you trust, so a cloned repository can't start its MCP servers. List the project folder in your user config, `~/.config/hone/config.toml`:
+
+```toml
+[mcp]
+trusted_projects = ["~/work/my-project"]
+```
+
+Otherwise Hone skips the file and prints a warning naming it. Servers you want in every project can go in `~/.config/hone/mcp.json` instead, which needs no trust entry.
+
 ### 2. Set environment variables (if needed)
 
 Most extensions require API keys. Pass them via your shell:
@@ -43,9 +52,9 @@ That's it! The agent can now call the MCP server's resources and tools.
 Hone looks for MCP servers in two places (in order):
 
 1. **Global config**: `~/.config/hone/mcp.json` — applies to all projects
-2. **Project config**: `.hone/mcp.json` — applies to this project only
+2. **Project config**: `.hone/mcp.json` — applies to this project only, and only when the folder (or one above it) is listed in `[mcp] trusted_projects` in `~/.config/hone/config.toml`
 
-When server names collide, project settings win. Files that don't exist or are malformed are silently skipped.
+When server names collide, your global entry wins and Hone warns. Files that don't exist or are malformed are skipped.
 
 ## Top 10 MCP Extensions
 
@@ -864,7 +873,7 @@ Increase `timeout_ms` for:
    ```
 
 2. Check file location:
-   - Project-level: `.hone/mcp.json` (in your project root)
+   - Project-level: `.hone/mcp.json` (in your project root; the folder must be in `[mcp] trusted_projects`, or Hone skips the file with a warning)
    - Global: `~/.config/hone/mcp.json` (home directory)
 
 3. Restart Hone after adding/changing config:

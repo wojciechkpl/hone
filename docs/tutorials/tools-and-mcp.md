@@ -222,7 +222,7 @@ MCP is a standardized protocol for language models to call external tools. Hone 
 
 ### Configuring MCP Servers
 
-MCP servers go in `~/.config/hone/mcp.json` (every project) or `.hone/mcp.json` in the directory you run Hone from (that project; it wins when both name the same server). Not in `config.toml`: an MCP table there makes Hone stop with a config error. The format is Claude Code's `mcpServers` JSON (Claude Code's project file is `.mcp.json` at the repository root), but Hone runs only stdio servers, started from a `command`. An entry with a `url` instead (an HTTP or SSE server) doesn't parse, and one bad entry makes Hone skip the whole file with only a warn-level log, which you see with `RUST_LOG=hone_config=warn`. So copy only the stdio entries:
+MCP servers go in `~/.config/hone/mcp.json` (every project) or `.hone/mcp.json` in the directory you run Hone from (that project, and only when the folder is listed in `[mcp] trusted_projects` in `~/.config/hone/config.toml`; your own file wins when both name the same server). Servers aren't configured in `config.toml`: its `[mcp]` table holds only `trusted_projects`, and any other key there makes Hone stop with a config error. The format is Claude Code's `mcpServers` JSON (Claude Code's project file is `.mcp.json` at the repository root), but Hone runs only stdio servers, started from a `command`. An entry with a `url` instead (an HTTP or SSE server) doesn't parse, and one bad entry makes Hone skip the whole file with only a warn-level log, which you see with `RUST_LOG=hone_config=warn`. So copy only the stdio entries:
 
 ```json
 {

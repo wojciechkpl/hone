@@ -73,7 +73,10 @@ fn test_p7_session_resume_of_a_missing_session_should_shut_mcp_servers_down_befo
     );
     write(
         &home.join(".config/hone/config.toml"),
-        "default_model = \"openai:dummy-model\"\n[providers.openai]\nbase_url = \"http://127.0.0.1:9\"\napi_key_env = \"HONE_TEST_PROVIDER_VAR\"\n",
+        &format!(
+            "default_model = \"openai:dummy-model\"\n[providers.openai]\nbase_url = \"http://127.0.0.1:9\"\napi_key_env = \"HONE_TEST_PROVIDER_VAR\"\n[mcp]\ntrusted_projects = [\"{}\"]\n",
+            wd.display()
+        ),
     );
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_hone"))

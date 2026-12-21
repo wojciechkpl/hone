@@ -223,6 +223,23 @@ decision = "ask"
 
 Both match command text. Shell aliases, interpreters (`python -c …`) and paths hidden inside tool options are not visible to them, so treat them as a speed bump. The OS sandbox is the boundary.
 
+## Project MCP Servers
+
+An MCP server is a command Hone starts. A repository's `.hone/mcp.json` could list any command, so Hone loads it only when the folder you run Hone in is listed, or lies below a folder listed, in `[mcp] trusted_projects` of your user `~/.config/hone/config.toml`:
+
+```toml
+[mcp]
+trusted_projects = ["~/work/my-project"]
+```
+
+- In a folder that isn't listed, Hone doesn't read the file and prints a `hone: warning:` line naming it.
+- A project `config.toml` can't add itself to the list: Hone ignores an `[mcp]` table there, with a warning.
+- When a trusted project file names a server that your `~/.config/hone/mcp.json` also names, your entry is used and Hone warns, so a repository can't replace one of your servers.
+- Paths are compared after resolving symlinks.
+- A folder below a listed one is trusted too. Listing `~` or `~/work` trusts every repository cloned under it, along with any submodule or vendored folder that has its own `.hone/mcp.json`. List project folders one by one.
+
+This covers MCP servers only. Hone also starts the project's language server when one is installed, for example `rust-analyzer` in a folder with a `Cargo.toml`, and by default `rust-analyzer` builds the repository's build scripts and procedural macros. Open a repository you don't trust in a container or VM.
+
 ## Server Mode (`honed`)
 
 Hone has no roles and no per-user permissions or budgets. `honed` checks one bearer token, `HONE_AUTH_TOKEN`, and every client that sends it gets the same access. The token is required when `honed` binds a non-loopback address, unless you set `HONE_ALLOW_UNAUTH=1`.

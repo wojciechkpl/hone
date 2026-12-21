@@ -247,7 +247,9 @@ from the design doc ship with daemon endpoint + GUI surface + tests.
 - GUI: two new sections inside the Discover card. Installed shows
   command + args inline; marketplace entries are click-to-expand and
   carry an Install button that writes the entry to the project's
-  `.hone/mcp.json`.
+  `.hone/mcp.json`. `hone` loads that file only when the project folder
+  is listed in `[mcp] trusted_projects` in the user's `config.toml`;
+  the Installed list doesn't show that yet.
 - New Tauri command `mcp_install` preserves sibling entries when adding
   to an existing config, refuses to overwrite without `force`, rejects
   path-traversal in ids.

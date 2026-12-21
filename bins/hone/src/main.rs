@@ -3164,14 +3164,18 @@ async fn main() -> Result<()> {
             .ok()
             .map(|h| PathBuf::from(h).join(".config/hone/mcp.json"));
         let project = PathBuf::from(".hone/mcp.json");
-        McpConfig::load(
-            global.as_deref(),
-            if project.exists() {
-                Some(project.as_path())
-            } else {
-                None
-            },
-        )
+        let project_file = project.exists().then_some(project.as_path());
+        // Only canonicalize the trusted entries when there is a file to gate: an entry
+        // on an unreachable mount must not stall every start.
+        let trusted = project_file.is_some()
+            && std::env::current_dir()
+                .map(|cwd| hone_config::project_is_trusted(&cwd, &eff.mcp_trusted_projects))
+                .unwrap_or(false);
+        let load = McpConfig::load_for_project(global.as_deref(), project_file, trusted);
+        for w in &load.warnings {
+            eprintln!("hone: warning: {w}");
+        }
+        load.config
     };
     let mcp_manager = McpManager::from_config(&mcp_config).await;
     let mcp_tools = mcp_manager.tools_as_native();

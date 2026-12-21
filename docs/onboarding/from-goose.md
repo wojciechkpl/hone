@@ -225,7 +225,8 @@ ACP is the Agent Client Protocol (same idea, standardized).
 default_model = "anthropic:claude-opus-4-5"
 ```
 
-MCP servers go in `~/.config/hone/mcp.json` (or `<repo>/.hone/mcp.json`), in the same
+MCP servers go in `~/.config/hone/mcp.json` (or `<repo>/.hone/mcp.json`, once the repo's
+folder is in `[mcp] trusted_projects` in `~/.config/hone/config.toml`), in the same
 shape as Claude Code's `.mcp.json`:
 
 ```json

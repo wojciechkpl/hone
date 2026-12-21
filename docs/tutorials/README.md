@@ -122,7 +122,7 @@ Start with [Tools and MCP](tools-and-mcp.md) to write an MCP server:
 python3 my-mcp-server.py
 ```
 
-Then add it to `~/.config/hone/mcp.json` (or `.hone/mcp.json` in the directory you run Hone from). MCP servers aren't configured in `config.toml`:
+Then add it to `~/.config/hone/mcp.json` (or `.hone/mcp.json` in the directory you run Hone from, once that folder is listed in `[mcp] trusted_projects` in `~/.config/hone/config.toml`). The servers themselves aren't configured in `config.toml`:
 
 ```json
 {

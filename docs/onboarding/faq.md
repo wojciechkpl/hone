@@ -220,7 +220,7 @@ See [Tools and MCP Guide](../tutorials/tools-and-mcp.md) for full reference.
 
 ### Can I add my own tools?
 
-Yes, via **Layer 1 (MCP servers)**. Write an MCP server in any language that speaks JSON-RPC, and add it to `~/.config/hone/mcp.json` (or `.hone/mcp.json` in the project):
+Yes, via **Layer 1 (MCP servers)**. Write an MCP server in any language that speaks JSON-RPC, and add it to `~/.config/hone/mcp.json` (or `.hone/mcp.json` in a project listed in `[mcp] trusted_projects`):
 
 ```json
 {
@@ -245,7 +245,7 @@ See [MCP Specification](https://spec.modelcontextprotocol.io/) and [Tools and MC
 
 ### How do I connect GitHub/Jira/Slack?
 
-Add an MCP server for each one to `~/.config/hone/mcp.json` (or `.hone/mcp.json` in the project). GitHub, with its MCP server:
+Add an MCP server for each one to `~/.config/hone/mcp.json` (or `.hone/mcp.json` in a project listed in `[mcp] trusted_projects`). GitHub, with its MCP server:
 
 ```json
 {

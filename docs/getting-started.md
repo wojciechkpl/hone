@@ -231,7 +231,7 @@ More in [Core concepts → Memory](onboarding/concepts.md#5-memory).
 | Want to | Do this |
 |---|---|
 | Teach project conventions | Add `HONE.md` with `##` sections at the repo root |
-| Connect GitHub, a database, ... | Add MCP servers to `.hone/mcp.json` (same format as Claude Code) |
+| Connect GitHub, a database, ... | Add MCP servers to `~/.config/hone/mcp.json`, or to `.hone/mcp.json` in a folder listed in `[mcp] trusted_projects` (same format as Claude Code) |
 | Add a persona | Drop a Markdown file into `.hone/agents/` and call it with `@name` |
 | Add a slash command | Drop a Markdown file into `.hone/commands/` |
 | Change colours | `HONE_THEME=neon`, or keys in `~/.config/hone/theme.toml` |
