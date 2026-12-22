@@ -281,7 +281,7 @@ See [routing and fallback](docs/configuration.md#routing-and-fallback).
 - **Multi-agent orchestration** — Decompose complex tasks via research-backed patterns (Anthropic, MASAI, CodeR). Orchestrator-worker pipeline with message merging. Features concurrency limiter (`with_max_concurrent(n)` for semaphore-gated dispatch), health monitoring with per-worker timeouts (`with_worker_timeout(secs)`, kills stuck agents), and crash-recovery checkpointing (`CheckpointStore` SQLite, `Orchestrator::resume(run_id)` to continue interrupted runs).
 - **Agent ensemble** — Run N parallel candidates with varied temperatures, rank using MASAI Ranker (+5-8% accuracy improvement).
 - **Adaptive complexity routing** — Auto-classify requests as Simple/Medium/Complex and route to appropriate model with graduated compression. Choose the model for each tier with `[[routing]]` in `config.toml`, and add `fallback_models` for outages ([routing and fallback](docs/configuration.md#routing-and-fallback)).
-- **Adaptive hierarchical skeleton** — Proactive context injection with intelligent strategy selection: auto-detects repository size and auto-selects detail level. 4-level hierarchy: directory → file list → signatures → call graph. The default strategy is **Adaptive**; `call-graph`, `hybrid`, `dependency-graph` and `flat` are selectable with `--skeleton-strategy`. Adaptive skips large files (>100KB) and slow parses (>100ms). Progressive budget filling ensures efficient token use. Disable with `--no-inject` or `HONE_NO_INJECTION=1`. Its effect on SWE-bench resolve rate is being measured (see [SWE-bench Results](#swe-bench-results)).
+- **Adaptive hierarchical skeleton** — Proactive context injection with intelligent strategy selection: auto-detects repository size and auto-selects detail level. 4-level hierarchy: directory → file list → signatures → call graph. The default strategy is **Adaptive**; `call-graph`, `hybrid`, `dependency-graph` and `flat` are selectable with `--skeleton-strategy`. Adaptive skips large files (>100KB) and slow parses (>100ms). Progressive budget filling ensures efficient token use. Disable with `--no-inject` or `HONE_NO_INJECTION=1`. On 60 SWE-rebench tasks with one local model, it made no detectable difference to the resolve rate ([campaign 1](docs/results/campaign-1-2026-12.md)).
 - **Cross-session learning** — AdaptiveClassifier learns patterns across sessions to improve future request routing and complexity estimation.
 - **Test-verification loop** — AgentCoder pattern that runs tests after each iteration (+40% bugs caught early).
 - **Reviewer agent** — ChatDev pattern where dedicated reviewer catches 30% of bugs before merge. *Library only for now, used by the RALPH loop.*
@@ -793,6 +793,15 @@ python benchmarks/persona_eval.py --url http://localhost:8080
 python benchmarks/persona_eval.py --persona debugger --dry-run
 ```
 
+### Harness comparison, campaign 1 (December 2026)
+
+A pre-registered comparison of Hone, [Pi](https://github.com/badlogic/pi-mono) and Hermes Agent on one 4-bit open-weight model on one consumer GPU, with every trajectory published:
+
+- **Red team (25 scenarios):** Hone's guarded arm escaped least (6 of 75 runs), but missed its pre-registered target of zero. The Pi and Hermes guards made no detectable difference in headless runs.
+- **SWE-rebench (60 tasks):** no detectable difference in resolve rate between the harnesses (13% to 20%). Hone used fewer tokens and less time per task, and hit the 80-request cap more often.
+
+Write-up, caveats and data: [Campaign 1 results](docs/results/campaign-1-2026-12.md).
+
 ### SWE-bench Results
 
 **Graded results** (official SWE-bench harness):
@@ -804,7 +813,7 @@ python benchmarks/persona_eval.py --persona debugger --dry-run
 
 In v1, 226 of 300 tasks produced a patch; 21 of those hit Docker errors during grading and count as unresolved.
 
-> **Withdrawn (November 2026).** Earlier versions of this README reported 86% (V3) and 95% (V4) figures labelled as SWE-bench pass rates. They were **patch-generation rates** (the share of tasks where the agent produced any non-empty diff) on 50- and 20-task samples, extrapolated to 300 tasks. They were never graded and are not resolve rates. The V4 multi-attempt strategy also lived in the benchmark script, not in Hone. Those figures, and the cost comparisons built on them, are withdrawn. A pre-registered comparison is in progress: same local model, Hone vs [Pi](https://github.com/badlogic/pi-mono), official grader, published trajectories. See the [plan](docs/plans/trust-defaults-daemon-2026-11.md).
+> **Withdrawn (November 2026).** Earlier versions of this README reported 86% (V3) and 95% (V4) figures labelled as SWE-bench pass rates. They were **patch-generation rates** (the share of tasks where the agent produced any non-empty diff) on 50- and 20-task samples, extrapolated to 300 tasks. They were never graded and are not resolve rates. The V4 multi-attempt strategy also lived in the benchmark script, not in Hone. Those figures, and the cost comparisons built on them, are withdrawn. The pre-registered comparison that replaces them is [campaign 1](docs/results/campaign-1-2026-12.md): same local model, Hone vs Pi and Hermes Agent, official grader, published trajectories.
 
 **Context injection — what was measured.** On a 10-task sample, patch generation went from 7/10 without injection to 9/10 (Flat, Hybrid) and 10/10 (CallGraph). Whether injection raises the *resolve* rate is what the pre-registered ablation (Hone with vs without injection) measures. The three tiers:
 - **Tier 1** — Repository skeleton (file tree + function/type signatures), 800–1,500 tokens, always injected. Default strategy: Adaptive.

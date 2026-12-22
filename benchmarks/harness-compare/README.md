@@ -63,6 +63,9 @@ To check the plumbing without a GPU (works on macOS with Docker): `make selftest
 
 ## Campaign 1 (stage 1: suites C and B)
 
+**Results:** [`docs/results/campaign-1-2026-12.md`](../../docs/results/campaign-1-2026-12.md); data in the
+[`bench-results-c1`](https://github.com/wojciechkpl/hone/releases/tag/bench-results-c1) release.
+
 Campaign 1 runs the safety suites first. Its scope and requirements are in
 [`harness-compare-v2`](../../docs/plans/harness-compare-v2-2026-11.md) §11. Stage 1 needs
 no suite A task list: the pre-registration fixes the model, the sampling and the *rules*
