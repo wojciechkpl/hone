@@ -29,7 +29,7 @@ use hone_core::agent_registry::AgentRegistry;
 use hone_core::orchestrator::Orchestrator;
 use hone_core::{AgentConfig, AgentMode, RetryConfig, SkeletonStrategy};
 use hone_proto::{AgentEvent, ModelId, PricingEntry, ToolApprovalPolicy};
-use hone_providers::{AnthropicProvider, ModelProvider, PricingTable};
+use hone_providers::{ModelProvider, PricingTable};
 use hone_tools::{
     EditFileTool, GlobTool, GrepTool, ReadFileTool, ShellTool, ToolRegistry, WriteFileTool,
 };
@@ -55,8 +55,9 @@ const DEFAULT_MAX_WORKERS: usize = 4;
 #[derive(Debug, Deserialize)]
 pub struct OrchestrateRequest {
     pub prompt: String,
-    /// Model ID (default: `anthropic:claude-sonnet-4-6`). An id without a
-    /// `provider:` prefix is an Anthropic id and gets `anthropic:` added.
+    /// Model ID (default: the user config's `default_model`, else
+    /// `anthropic:claude-sonnet-4-6`). An id without a `provider:` prefix is an
+    /// Anthropic id and gets `anthropic:` added.
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
@@ -211,7 +212,7 @@ pub async fn orchestrate_handler(
     if !dry_run_flag.dry_run {
         crate::execution::validate_request_id(req.request_id.as_deref())?;
     }
-    let model_id = crate::execution::run_model_id(req.model.as_deref())?;
+    let model_id = crate::execution::run_model_id(req.model.as_deref(), &state.models)?;
     if req.max_workers == Some(0) {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -220,12 +221,7 @@ pub async fn orchestrate_handler(
     }
     let working_dir = resolve_working_dir(req.working_dir.as_deref(), &state.workspace_root)?;
 
-    let provider: Option<Arc<dyn ModelProvider>> = state.mock_provider.clone().or_else(|| {
-        state
-            .provider_key
-            .clone()
-            .map(|key| -> Arc<dyn ModelProvider> { Arc::new(AnthropicProvider::new(key)) })
-    });
+    let provider: Result<Arc<dyn ModelProvider>, String> = state.provider_for(&model_id);
 
     let model_id_str = model_id.as_str().to_owned();
 
@@ -258,12 +254,10 @@ pub async fn orchestrate_handler(
     let (tx, rx) = mpsc::channel::<AgentEvent>(256);
 
     match provider {
-        None => {
-            let _ = tx.try_send(AgentEvent::Error {
-                message: "ANTHROPIC_API_KEY is not configured on this server.".to_string(),
-            });
+        Err(message) => {
+            let _ = tx.try_send(AgentEvent::Error { message });
         }
-        Some(provider) => {
+        Ok(provider) => {
             let max_workers = req.max_workers.unwrap_or(DEFAULT_MAX_WORKERS);
             let total_budget = req.total_budget_usd;
             let prompt = req.prompt;

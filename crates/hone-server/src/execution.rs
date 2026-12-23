@@ -10,7 +10,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use futures::stream;
 use hone_core::{AgentConfig, AgentHandle, AgentMode, RetryConfig, SkeletonStrategy};
 use hone_proto::{AgentEvent, Message, ModelId, PricingEntry, ToolApprovalPolicy};
-use hone_providers::{AnthropicProvider, ModelProvider, PricingTable};
+use hone_providers::{ModelProvider, PricingTable};
 use hone_sandbox::{Sandbox, SandboxBuilder};
 use hone_tools::{
     EditFileTool, GlobTool, GrepTool, ReadFileTool, ShellTool, ToolRegistry, WriteFileTool,
@@ -57,32 +57,46 @@ pub struct HistoryMessage {
 
 /// Resolve the requested model to a provider-prefixed id.
 ///
-/// The id is trimmed. No model gives `anthropic:claude-sonnet-4-6`; an id
-/// without `:` is an Anthropic id; `anthropic:<id>` is kept. An empty id or
-/// any other prefix is a 400, because `/run` and `/orchestrate` only call
-/// Anthropic.
-pub(crate) fn run_model_id(requested: Option<&str>) -> Result<ModelId, (StatusCode, String)> {
+/// No model gives `models.default_model`. The id is trimmed; an id without `:` is an
+/// Anthropic id; `anthropic:`, `openai:` and `ollama:` ids are kept (the name may hold more
+/// `:`). An empty id, a `claude-cli:` or `gemini-cli:` id (they run their own tools) and any
+/// other prefix is a 400.
+pub(crate) fn run_model_id(
+    requested: Option<&str>,
+    models: &crate::ServerModels,
+) -> Result<ModelId, (StatusCode, String)> {
     let Some(raw) = requested else {
-        return Ok(ModelId::new("anthropic:claude-sonnet-4-6"));
+        return Ok(models.default_model.clone());
     };
     let id = raw.trim();
     let bad = |why: &str| {
         (
             StatusCode::BAD_REQUEST,
             format!(
-                "model id {raw:?} {why}: only Anthropic models are accepted, \
-                 with or without the `anthropic:` prefix"
+                "model id {raw:?} {why}: accepted are `anthropic:`, `openai:` and `ollama:` \
+                 models; an id without a prefix is an Anthropic id"
             ),
         )
     };
-    let name = id.strip_prefix("anthropic:").unwrap_or(id).trim();
-    if name.is_empty() {
-        return Err(bad("is empty"));
+    let Some((prefix, name)) = id.split_once(':') else {
+        if id.is_empty() {
+            return Err(bad("is empty"));
+        }
+        return Ok(ModelId::new(format!("anthropic:{id}")));
+    };
+    match prefix {
+        "anthropic" | "openai" | "ollama" => {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(bad("is empty"));
+            }
+            Ok(ModelId::new(format!("{prefix}:{name}")))
+        }
+        "claude-cli" | "gemini-cli" => Err(bad(&format!(
+            "uses `{prefix}:`, which runs its own tools outside Hone's permission checks"
+        ))),
+        _ => Err(bad("has an unsupported provider prefix")),
     }
-    if name.contains(':') {
-        return Err(bad("has an unsupported provider prefix"));
-    }
-    Ok(ModelId::new(format!("anthropic:{name}")))
 }
 
 /// Request body for `POST /run`.
@@ -90,8 +104,9 @@ pub(crate) fn run_model_id(requested: Option<&str>) -> Result<ModelId, (StatusCo
 pub struct RunRequest {
     /// The user's prompt for this turn.
     pub prompt: String,
-    /// Model ID (default: `anthropic:claude-sonnet-4-6`). An id without a
-    /// `provider:` prefix is an Anthropic id and gets `anthropic:` added.
+    /// Model ID (default: the user config's `default_model`, else
+    /// `anthropic:claude-sonnet-4-6`). An id without a `provider:` prefix is an
+    /// Anthropic id and gets `anthropic:` added.
     pub model: Option<String>,
     /// Previous conversation messages. The client is responsible for
     /// accumulating history; the server is stateless per-request.
@@ -316,7 +331,7 @@ pub async fn run_handler(
     // check it before it is used anywhere.
     validate_request_id(req.request_id.as_deref())?;
     // Reject a model we cannot serve before any stream or spend exists.
-    let model_id = run_model_id(req.model.as_deref())?;
+    let model_id = run_model_id(req.model.as_deref(), &state.models)?;
 
     // ---- Step 1: validate working_dir against workspace_root --------------
     //
@@ -326,12 +341,7 @@ pub async fn run_handler(
     let working_dir = resolve_working_dir(req.working_dir.as_deref(), &state.workspace_root)?;
 
     // Resolve the provider: prefer the test-injected mock over the live provider.
-    let provider: Option<Arc<dyn ModelProvider>> = state.mock_provider.clone().or_else(|| {
-        state
-            .provider_key
-            .clone()
-            .map(|key| -> Arc<dyn ModelProvider> { Arc::new(AnthropicProvider::new(key)) })
-    });
+    let provider: Result<Arc<dyn ModelProvider>, String> = state.provider_for(&model_id);
 
     // Hoist the model id resolution so both the agent path and the
     // provenance tee see the same string.
@@ -374,13 +384,11 @@ pub async fn run_handler(
     let (tx, rx) = mpsc::channel::<AgentEvent>(256);
 
     match provider {
-        None => {
-            let _ = tx.try_send(AgentEvent::Error {
-                message: "ANTHROPIC_API_KEY is not configured on this server.".to_string(),
-            });
+        Err(message) => {
+            let _ = tx.try_send(AgentEvent::Error { message });
             // tx dropped → rx drains the one error event then closes.
         }
-        Some(provider) => {
+        Ok(provider) => {
             let policy = load_run_policy(&state, &working_dir, req.approve.as_deref(), &*provider)
                 .map_err(|msg| (StatusCode::BAD_REQUEST, msg))?;
 
@@ -583,5 +591,97 @@ mod tests {
             status: "added".to_owned(),
         };
         assert_eq!(event_type(&ev), "memory_written");
+    }
+
+    // ---- A6: run_model_id (docs/plans/honed-models-spec.md) ----
+
+    fn models_with_default(default_model: Option<&str>) -> crate::ServerModels {
+        let layer = default_model.map(|m| {
+            hone_config::resolve::ConfigLayer::from_toml(
+                "/test/config.toml",
+                &format!("default_model = \"{m}\"\n"),
+            )
+            .expect("parse")
+        });
+        crate::ServerModels::from_user_config(layer.as_ref(), &|_| None).expect("models")
+    }
+
+    fn id_of(requested: Option<&str>, models: &crate::ServerModels) -> String {
+        run_model_id(requested, models)
+            .expect("accepted")
+            .as_str()
+            .to_owned()
+    }
+
+    fn rejection(requested: &str, models: &crate::ServerModels) -> String {
+        let (status, msg) = run_model_id(Some(requested), models).expect_err("rejected");
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{requested:?}");
+        msg
+    }
+
+    #[test]
+    fn a6_run_model_id_absent_model_gives_the_configured_default() {
+        let ollama = models_with_default(Some("ollama:qwen3.8:27b"));
+        assert_eq!(id_of(None, &ollama), "ollama:qwen3.8:27b");
+        let none = models_with_default(None);
+        assert_eq!(id_of(None, &none), "anthropic:claude-sonnet-4-6");
+    }
+
+    #[test]
+    fn a6_run_model_id_bare_id_is_an_anthropic_id() {
+        let m = models_with_default(Some("ollama:qwen3.8:27b"));
+        assert_eq!(
+            id_of(Some("claude-opus-5-5"), &m),
+            "anthropic:claude-opus-5-5"
+        );
+    }
+
+    #[test]
+    fn a6_run_model_id_keeps_the_three_api_prefixes_trimmed() {
+        let m = models_with_default(None);
+        for (raw, want) in [
+            ("anthropic:x", "anthropic:x"),
+            ("openai:x", "openai:x"),
+            ("ollama:x", "ollama:x"),
+            ("  ollama:x  ", "ollama:x"),
+            ("ollama:qwen3.8:27b", "ollama:qwen3.8:27b"),
+            ("openai:ft:gpt-4o:org:id", "openai:ft:gpt-4o:org:id"),
+        ] {
+            assert_eq!(id_of(Some(raw), &m), want, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn a6_run_model_id_empty_ids_are_400_and_name_what_is_accepted() {
+        let m = models_with_default(None);
+        for raw in ["", "  ", "ollama:", "anthropic: ", "openai:   "] {
+            let msg = rejection(raw, &m);
+            for needle in ["anthropic:", "openai:", "ollama:"] {
+                assert!(msg.contains(needle), "{raw:?}: {msg}");
+            }
+        }
+    }
+
+    #[test]
+    fn a6_run_model_id_cli_prefixes_are_400_and_say_they_run_their_own_tools() {
+        let m = models_with_default(None);
+        for (raw, prefix) in [
+            ("claude-cli:x", "claude-cli"),
+            ("gemini-cli:x", "gemini-cli"),
+        ] {
+            let msg = rejection(raw, &m);
+            assert!(msg.contains(prefix), "{msg}");
+            assert!(msg.contains("own tools"), "{msg}");
+        }
+    }
+
+    #[test]
+    fn a6_run_model_id_other_prefixes_are_400_unsupported_prefix() {
+        let m = models_with_default(None);
+        for raw in ["foo:bar", "qwen3.8:27b", "x:claude-opus-4-7"] {
+            let msg = rejection(raw, &m);
+            assert!(msg.contains("prefix"), "{raw:?}: {msg}");
+            assert!(msg.contains("anthropic:"), "{raw:?}: {msg}");
+        }
     }
 }

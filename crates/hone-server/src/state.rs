@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hone_proto::ModelId;
 use hone_providers::ModelProvider;
 
 use crate::collaborative::CollaborativeStore;
@@ -100,6 +101,8 @@ pub struct AppState {
     /// Load the built-in permission rules (`HONE_POLICY_BUILTINS=1`). Read once
     /// when the state is built; `with_mock_provider` turns it off.
     pub policy_builtins: bool,
+    /// The default model and provider settings from the user `config.toml`.
+    pub models: Arc<crate::ServerModels>,
 }
 
 impl AppState {
@@ -123,6 +126,7 @@ impl AppState {
             recipes_user_dir: None,
             policy_home: resolve_policy_home(),
             policy_builtins: resolve_policy_builtins(),
+            models: Arc::new(crate::ServerModels::default()),
         }
     }
 
@@ -146,6 +150,7 @@ impl AppState {
             recipes_user_dir: None,
             policy_home: resolve_policy_home(),
             policy_builtins: resolve_policy_builtins(),
+            models: Arc::new(crate::ServerModels::default()),
         }
     }
 
@@ -172,6 +177,7 @@ impl AppState {
             recipes_user_dir: None,
             policy_home: resolve_policy_home(),
             policy_builtins: resolve_policy_builtins(),
+            models: Arc::new(crate::ServerModels::default()),
         }
     }
 
@@ -191,6 +197,42 @@ impl AppState {
     pub fn with_provider_key(mut self, key: Option<String>) -> Self {
         self.provider_key = key;
         self
+    }
+
+    /// Use these model settings. `provider_key` becomes exactly the configured Anthropic key:
+    /// the variable `api_key_env` names, else `ANTHROPIC_API_KEY`, and `None` when that is
+    /// unset or empty (no fallback to `ANTHROPIC_API_KEY` when `api_key_env` names another).
+    /// `with_provider_key` still overrides it afterwards.
+    pub fn with_models(mut self, models: crate::ServerModels) -> Self {
+        self.provider_key = models.effective.anthropic.api_key.clone();
+        self.models = Arc::new(models);
+        self
+    }
+
+    /// The provider for `model`. The test mock wins for every model.
+    ///
+    /// A missing key is `Err("{VAR} is not configured on this server.")`.
+    pub fn provider_for(&self, model: &ModelId) -> Result<Arc<dyn ModelProvider>, String> {
+        if let Some(mock) = &self.mock_provider {
+            return Ok(Arc::clone(mock));
+        }
+        let eff = &self.models.effective;
+        if model.provider() == Some("anthropic") {
+            // `provider_key` is the Anthropic key honed uses (it may be overridden).
+            return match self.provider_key.clone() {
+                Some(key) => Ok(Arc::new(hone_providers::from_settings::anthropic_provider(
+                    eff, key,
+                ))),
+                None => Err(format!(
+                    "{} is not configured on this server.",
+                    eff.anthropic
+                        .api_key_env
+                        .as_deref()
+                        .unwrap_or("ANTHROPIC_API_KEY")
+                )),
+            };
+        }
+        hone_providers::from_settings::api_provider(model, eff).map_err(|e| e.to_string())
     }
 
     /// Override the allowed workspace root for `POST /run`.  Useful when an
