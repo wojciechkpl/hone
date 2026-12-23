@@ -5,6 +5,7 @@
 // body via POST.
 
 import type { AgentEvent } from "../types/events";
+import { UNAUTHORIZED_MESSAGE, apiFetch } from "./api";
 
 export type RunRequest = {
   prompt: string;
@@ -24,8 +25,6 @@ export type StreamHandlers = {
  * caller can cancel mid-stream (Esc, etc.).
  */
 export function streamRun(
-  baseUrl: string,
-  bearer: string | null,
   body: RunRequest,
   handlers: StreamHandlers,
 ): AbortController {
@@ -34,15 +33,14 @@ export function streamRun(
   return ctl;
 
   async function run() {
-    const url = `${baseUrl.replace(/\/$/, "")}/run`;
+    const url = "/run";
     const headers: Record<string, string> = {
       "content-type": "application/json",
       accept: "text/event-stream",
     };
-    if (bearer) headers.authorization = `Bearer ${bearer}`;
     let resp: Response;
     try {
-      resp = await fetch(url, {
+      resp = await apiFetch(url, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
@@ -50,6 +48,11 @@ export function streamRun(
       });
     } catch (err) {
       handlers.onError?.(`request failed: ${String(err)}`);
+      handlers.onClose?.();
+      return;
+    }
+    if (resp.status === 401) {
+      handlers.onError?.(UNAUTHORIZED_MESSAGE);
       handlers.onClose?.();
       return;
     }
@@ -101,8 +104,6 @@ export type OrchestrateOptions = {
  * `AbortController` so callers can cancel mid-stream.
  */
 export function streamOrchestrate(
-  baseUrl: string,
-  bearer: string | null,
   body: OrchestrateRequest,
   handlers: StreamHandlers,
   options: OrchestrateOptions = {},
@@ -113,15 +114,14 @@ export function streamOrchestrate(
 
   async function run() {
     const query = options.dryRun ? "?dry_run=true" : "";
-    const url = `${baseUrl.replace(/\/$/, "")}/orchestrate${query}`;
+    const url = `/orchestrate${query}`;
     const headers: Record<string, string> = {
       "content-type": "application/json",
       accept: "text/event-stream",
     };
-    if (bearer) headers.authorization = `Bearer ${bearer}`;
     let resp: Response;
     try {
-      resp = await fetch(url, {
+      resp = await apiFetch(url, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
@@ -129,6 +129,11 @@ export function streamOrchestrate(
       });
     } catch (err) {
       handlers.onError?.(`request failed: ${String(err)}`);
+      handlers.onClose?.();
+      return;
+    }
+    if (resp.status === 401) {
+      handlers.onError?.(UNAUTHORIZED_MESSAGE);
       handlers.onClose?.();
       return;
     }

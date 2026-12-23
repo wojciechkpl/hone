@@ -1,30 +1,81 @@
-// Tiny fetch wrapper that picks the right base URL.
+// The single door to the daemon.
 //
-// In dev (`vite`), requests are issued against `''` and the dev server's
-// proxy in `vite.config.ts` forwards them to the locally-running honed.
-// In prod (served by honed at `/ui`), requests are issued against the
-// same origin so cookies / bearer tokens flow naturally.
+// The web UI is always served by the `honed` it talks to, so every request
+// goes to a relative path on the same origin (in dev, vite proxies it).
+// `apiFetch` is the only function in `src/` allowed to call `fetch`, so no
+// request can skip the token.
 
-export const baseUrl = "";
+import { createSignal, type Accessor } from "solid-js";
+import { tokenEpoch, useSettings } from "./settings";
 
-export async function getJson<T>(path: string, bearer: string | null): Promise<T> {
-  const resp = await fetch(`${baseUrl}${path}`, {
-    headers: bearer ? { authorization: `Bearer ${bearer}` } : undefined,
-  });
-  if (!resp.ok) throw new Error(`${path} → ${resp.status}`);
+export const UNAUTHORIZED_MESSAGE =
+  "This daemon needs a token. Open Settings and paste it.";
+
+/** Paths that answer without a token; they never change the 401 flag. */
+export const PUBLIC_PATHS: ReadonlySet<string> = new Set(["/health"]);
+
+export type ApiInit = Omit<RequestInit, "headers"> & {
+  headers?: Record<string, string>;
+};
+
+// The flag remembers the token epoch it was raised in, so changing the
+// token hides the banner until a request with the new token gets a 401.
+const [flag, setFlag] = createSignal<{ epoch: number } | null>(null);
+/** True only when a 401 was seen during the current token epoch. */
+export const unauthorized: Accessor<boolean> = () => {
+  const f = flag();
+  return f !== null && f.epoch === tokenEpoch();
+};
+
+const VISIBLE_ASCII = /^[\x21-\x7e]+$/;
+
+export function authHeaders(): Record<string, string> {
+  const token = useSettings()()
+    .token.trim()
+    .replace(/^bearer\s+/i, "")
+    .trim();
+  return token !== "" && VISIBLE_ASCII.test(token)
+    ? { authorization: `Bearer ${token}` }
+    : {};
+}
+
+export async function apiFetch(path: string, init: ApiInit = {}): Promise<Response> {
+  if (
+    !path.startsWith("/") ||
+    path.startsWith("//") ||
+    new URL(path, location.origin).origin !== location.origin
+  ) {
+    throw new Error(`apiFetch: path must be same-origin and start with a single "/": ${path}`);
+  }
+  const headers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(init.headers ?? {})) {
+    if (k.toLowerCase() !== "authorization") headers[k] = v;
+  }
+  Object.assign(headers, authHeaders());
+  const sentEpoch = tokenEpoch();
+  const resp = await fetch(path, { ...init, headers });
+  const isPublic = PUBLIC_PATHS.has(path.split("?")[0] ?? path);
+  if (!isPublic && tokenEpoch() === sentEpoch) {
+    if (resp.status === 401) setFlag({ epoch: sentEpoch });
+    else if (resp.ok) setFlag(null);
+  }
+  return resp;
+}
+
+function failure(path: string, resp: Response): Error {
+  return new Error(resp.status === 401 ? UNAUTHORIZED_MESSAGE : `${path} → ${resp.status}`);
+}
+
+export async function getJson<T>(path: string): Promise<T> {
+  const resp = await apiFetch(path);
+  if (!resp.ok) throw failure(path, resp);
   return (await resp.json()) as T;
 }
 
-export async function postJson(
-  path: string,
-  body: unknown,
-  bearer: string | null,
-): Promise<Response> {
-  const headers: Record<string, string> = { "content-type": "application/json" };
-  if (bearer) headers.authorization = `Bearer ${bearer}`;
-  return fetch(`${baseUrl}${path}`, {
+export async function postJson(path: string, body: unknown): Promise<Response> {
+  return apiFetch(path, {
     method: "POST",
-    headers,
+    headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
 }
@@ -51,13 +102,13 @@ export type FileEntry = {
 };
 
 export async function fetchText(path: string): Promise<string> {
-  const resp = await fetch(`${baseUrl}${path}`);
-  if (!resp.ok) throw new Error(`${path} → ${resp.status}`);
+  const resp = await apiFetch(path);
+  if (!resp.ok) throw failure(path, resp);
   return resp.text();
 }
 
 export async function deleteRequest(path: string): Promise<Response> {
-  return fetch(`${baseUrl}${path}`, { method: "DELETE" });
+  return apiFetch(path, { method: "DELETE" });
 }
 
 // ---- Tunnel (POST/DELETE/GET /tunnel) ----

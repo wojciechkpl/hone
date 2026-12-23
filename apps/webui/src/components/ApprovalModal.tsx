@@ -38,7 +38,7 @@ async function send(action: StepAction): Promise<void> {
   startSettle();
   setSendingFor(p);
   try {
-    const resp = await postJson(`/run/${encodeURIComponent(p.runId)}/step`, action, null);
+    const resp = await postJson(`/run/${encodeURIComponent(p.runId)}/step`, action);
     if (!closesDialog(resp.status)) {
       // 401 / 429 / 5xx: keep the dialog open and re-enable so the user
       // can retry; closing would leave the run waiting forever.

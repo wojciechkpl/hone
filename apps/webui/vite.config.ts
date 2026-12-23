@@ -29,6 +29,9 @@ export default defineConfig({
       "/sandbox": "http://127.0.0.1:3117",
       "/mcp": "http://127.0.0.1:3117",
       "/files": "http://127.0.0.1:3117",
+      "/orchestrate": "http://127.0.0.1:3117",
+      "/tunnel": "http://127.0.0.1:3117",
+      "/team": "http://127.0.0.1:3117",
     },
   },
 });

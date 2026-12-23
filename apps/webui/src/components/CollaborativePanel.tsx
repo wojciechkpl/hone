@@ -7,6 +7,7 @@ import {
   type Component,
 } from "solid-js";
 import { getJson, postJson, type Participant } from "../lib/api";
+import { tokenEpoch } from "../lib/settings";
 import { useActiveSession } from "../lib/session";
 
 const NAME_KEY = "hone-webui:collab-name";
@@ -45,13 +46,12 @@ export const CollaborativePanel: Component = () => {
   const [error, setError] = createSignal<string | null>(null);
 
   const [participants] = createResource(
-    () => ({ id: sessionId(), v: version() }),
+    () => ({ id: sessionId(), v: version(), e: tokenEpoch() }),
     async ({ id }) => {
       if (!id) return [];
       try {
         return await getJson<Participant[]>(
           `/sessions/${encodeURIComponent(id)}/participants`,
-          null,
         );
       } catch {
         return [];
@@ -91,7 +91,6 @@ export const CollaborativePanel: Component = () => {
       const resp = await postJson(
         `/sessions/${encodeURIComponent(id)}/join`,
         { user_id: userId, name: trimmed },
-        null,
       );
       if (!resp.ok) throw new Error(`join ${resp.status}`);
       setVersion(version() + 1);
@@ -107,7 +106,6 @@ export const CollaborativePanel: Component = () => {
       const resp = await postJson(
         `/sessions/${encodeURIComponent(id)}/leave`,
         { user_id: userId },
-        null,
       );
       if (!resp.ok && resp.status !== 204) throw new Error(`leave ${resp.status}`);
       setVersion(version() + 1);
@@ -124,7 +122,6 @@ export const CollaborativePanel: Component = () => {
       const resp = await postJson(
         `/sessions/${encodeURIComponent(id)}/kick`,
         { owner_user_id: userId, target_user_id: targetUserId },
-        null,
       );
       if (!resp.ok && resp.status !== 204) throw new Error(`kick ${resp.status}`);
       setVersion(version() + 1);

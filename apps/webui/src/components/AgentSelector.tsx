@@ -6,15 +6,16 @@ import {
   type Component,
 } from "solid-js";
 import { getJson, type AgentSummary } from "../lib/api";
+import { tokenEpoch } from "../lib/settings";
 import { useActiveAgent, setActiveAgent } from "../lib/agent";
 
 async function fetchAgents(): Promise<AgentSummary[]> {
-  return getJson<AgentSummary[]>("/agents", null);
+  return getJson<AgentSummary[]>("/agents");
 }
 
 export const AgentSelector: Component = () => {
   const [open, setOpen] = createSignal(false);
-  const [agents] = createResource(fetchAgents);
+  const [agents] = createResource(tokenEpoch, fetchAgents);
   const active = useActiveAgent();
 
   return (

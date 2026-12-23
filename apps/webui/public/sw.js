@@ -7,7 +7,7 @@
 // change the hashes change and old entries become orphans cleaned up
 // by activate.
 
-const CACHE_VERSION = "hone-webui-v1";
+const CACHE_VERSION = "hone-webui-v2";
 const APP_SHELL = ["/ui/", "/ui/index.html", "/ui/manifest.json", "/ui/favicon.svg"];
 
 self.addEventListener("install", (event) => {
