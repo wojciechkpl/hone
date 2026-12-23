@@ -265,6 +265,7 @@ See [routing and fallback](docs/configuration.md#routing-and-fallback).
 
 ### Also new
 
+- **The web UI on your phone.** The web UI now sends `honed`'s token (`HONE_AUTH_TOKEN`) on every request, shows a banner when it is missing or wrong, ships home-screen icons, and is served with a strict Content Security Policy. [Hone on Your Phone](docs/tutorials/hone-on-your-phone.md) installs it on an iPhone or Android phone over Tailscale Serve.
 - **`hone --version` names the commit.** `hone` and `honed` print the commit they were built from and its date, for example `hone 0.1.0 (1030cb88121d 2026-11-14)`, so an old install no longer looks like a current one.
 - **`HONE_CONTEXT_WINDOW`** sets the context window for a model that is served with a smaller one than its name suggests.
 - **Typed memories.** The model reads an index of memories and fetches the ones it needs. Recall uses BM25 ranking. Manage memories with `hone memory ls | show | forget`.
@@ -552,10 +553,10 @@ Press `⚙` in the topbar (or `/settings`) for a slide-in drawer with:
 
 - **Theme** picker (4 swatches: crimson · chalk · neon · minimal)
 - **Font size** (small / medium / large) — applied via root CSS var
-- **Daemon endpoint** override — for cross-origin / Tauri shell setups
+- **Daemon token** — needed when `honed` has `HONE_AUTH_TOKEN` set; stored in this browser only
 - **Tunnel** — start / stop / copy URL against `POST/DELETE/GET /tunnel`
 - **Team usage** — totals + per-model breakdown from `GET /team/usage`
-- **Reset** — wipes settings without touching sessions or chat history
+- **Reset** — wipes settings, including the daemon token, without touching sessions or chat history
 
 #### 7. Collaborative sessions
 

@@ -19,6 +19,8 @@ Start here if you're new to Hone:
 
 - **[Local Model on Another Machine](local-model-remote-gpu.md)** — Hone on a laptop with the model on a GPU machine: picking a model with tool support, where Ollama listens, context length (`OLLAMA_CONTEXT_LENGTH`, `HONE_CONTEXT_WINDOW`), the SSH tunnel, `config.toml`, troubleshooting
 
+- **[Hone on Your Phone](hone-on-your-phone.md)** — the web UI installed on an iPhone or Android home screen, reaching `honed` on an always-on computer through Tailscale Serve: building `honed` with the web UI, the token, `tailscale serve`, installing, limits, troubleshooting
+
 - **[Tools and MCP](tools-and-mcp.md)** — Layer architecture (L0–L3), native tools (file, shell, git, LSP, semantic index), MCP integration (JSON-RPC, external tools), Code Mode (agent-generated orchestration), skills (HONE.md conventions), tool registry and dispatch, writing custom tools
 
 - **[Recipes](recipes.md)** — YAML recipe system, recipe format with annotations, conditional steps, TDD hook (test_cmd), running the built-in recipes (runs never pause), recipe output, writing and sharing recipes
