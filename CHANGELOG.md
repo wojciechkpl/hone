@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Changed: `honed` runs the model from your `config.toml`
+
+- **Before:** `honed` ran every turn on an Anthropic model with `ANTHROPIC_API_KEY`, and refused any other model id with HTTP 400. A `default_model` or `[providers.*]` in `~/.config/hone/config.toml` was ignored. So a turn that ran on Ollama in the terminal failed in the web UI, the desktop app or on a phone.
+- **Now:**
+  - `honed` reads the user `config.toml` at start and runs its `default_model` through the provider set up there. Anthropic, OpenAI-compatible and Ollama models work. It prints the model it chose, and warns when that model's key isn't set. With no `default_model`, it uses `anthropic:claude-sonnet-4-6` as before.
+  - `POST /run` and `POST /orchestrate` also accept `openai:` and `ollama:` ids. `claude-cli:` and `gemini-cli:` stay refused, because those CLIs run their own tools.
+  - The legacy page at `/` starts on a new **server default** choice, which sends no model. It used to send `claude-sonnet-4-6`.
+  - The project `config.toml`, `[[routing]]` and `fallback_models` aren't read by `honed`. The distributed worker keeps its own provider choice.
+- **What to do:** nothing, if you want `honed` to run the same model as `hone`. If your `default_model` isn't an Anthropic model and you still want `honed` on Anthropic, pick it on the legacy page at `/`, or send `model` in the request. The web UI and the desktop app don't send one yet.
+
 ### Changed: the web UI sends `honed`'s token, and runs under a Content Security Policy
 
 - **Before:** the web UI sent no `Authorization` header on any request, so it worked only against a `honed` started without `HONE_AUTH_TOKEN`; against one with a token, the agent list, file preview, approvals and runs all failed. Its "Daemon endpoint" setting was saved but never used.

@@ -30,9 +30,18 @@ flowchart LR
 - **The phone:** the Tailscale app, signed in to the same tailnet, and a current browser:
   iOS 16 or later (Safari 16), or a current Chrome on Android. Older Safari versions block
   the styles and the syntax highlighting the web UI needs.
-- **A model `honed` can use.** Today `honed` runs turns only on Anthropic models, with
-  `ANTHROPIC_API_KEY` set in its environment. The web UI works without one, but every
-  prompt fails.
+- **A model `honed` can use.** `honed` runs the `default_model` in your
+  `~/.config/hone/config.toml`, through the provider set up there, as `hone` does. With no
+  `default_model` it uses `anthropic:claude-sonnet-4-6`.
+  - An Ollama model needs no key, only Ollama reachable at `[providers.ollama] base_url`
+    (default `http://localhost:11434`).
+  - An Anthropic model needs `ANTHROPIC_API_KEY` in `honed`'s environment.
+  - An OpenAI-compatible model needs `OPENAI_API_KEY`, or the variable that `api_key_env` names.
+
+  `honed` reads only that user file, never a project's `.hone/config.toml`. Without a model
+  it can reach, the web UI still loads, but every prompt fails. If the model's server has a
+  smaller context window than Hone assumes, start `honed` with `HONE_CONTEXT_WINDOW` set, as
+  for `hone` (see [Local Model on Another Machine](local-model-remote-gpu.md)).
 
 ## 1. Build `honed` with the web UI inside
 
@@ -66,6 +75,10 @@ HONE_BIND=127.0.0.1 \
 ANTHROPIC_API_KEY="$(cat ~/.config/hone/anthropic-key)" \
 ./target/release/honed 3117
 ```
+
+Leave out the `ANTHROPIC_API_KEY` line if your `default_model` is an Ollama model. When
+`config.toml` sets a model, `honed` prints it at start, for example
+`honed: default model ollama:qwen2.5-coder:14b (from /Users/you/.config/hone/config.toml)`.
 
 Keep the Anthropic key in a file only you can read, rather than typing it into the
 command, where it would end up in your shell history. Copy the key, then on a Mac:
@@ -127,4 +140,4 @@ The token is stored in that browser only. Each phone, and each browser, needs it
 | **daemon down** | `honed` isn't running, or `tailscale serve status` shows nothing. |
 | The page doesn't load at all | Tailscale isn't connected on the phone, or the address lacks `/ui/`. |
 | No "Install app" on Android | The page isn't on HTTPS; use the `ts.net` address, not the machine's IP. |
-| Every prompt fails | `honed` has no `ANTHROPIC_API_KEY`; see [What you need](#what-you-need). |
+| Every prompt fails | `honed` can't reach its model. Check the lines it printed at start. `honed: default model` names the model; with no such line it runs `anthropic:claude-sonnet-4-6`. A `needs ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`) warning means the key isn't in `honed`'s environment. An Anthropic or OpenAI model needs its key in `honed`'s environment. An Ollama model needs Ollama running at `[providers.ollama] base_url`. See [What you need](#what-you-need). |

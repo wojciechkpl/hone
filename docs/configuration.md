@@ -50,7 +50,7 @@ flowchart LR
 
 | File | Read by | Format | Applied? |
 |---|---|---|---|
-| `~/.config/hone/config.toml`, `<cwd>/.hone/config.toml` | `hone` | TOML | **yes**: model, routing by complexity, fallback models, provider settings, session budget. `[sandbox]`, `[server]` and `daily_limit_usd` are not applied, and Hone warns when they are set ([details](#configtoml)) |
+| `~/.config/hone/config.toml`, `<cwd>/.hone/config.toml` | `hone`; `honed` reads the user file only | TOML | **yes**: model, routing by complexity, fallback models, provider settings, session budget. `[sandbox]`, `[server]` and `daily_limit_usd` are not applied, and Hone warns when they are set ([details](#configtoml)). `honed` takes only `default_model`, `[providers.*]` and `[pricing]` from the user file ([details](#honed-models)) |
 | `~/.config/hone/permissions.toml`, `<cwd>/.hone/permissions.toml` | `hone`, `honed`, `hone-mcp-server` | TOML | **yes** ([Permissions](#permissions)) |
 | `~/.config/hone/mcp.json`, `<cwd>/.hone/mcp.json` | `hone` | JSON (Claude Code compatible) | **yes**; the project file only in folders listed in `[mcp] trusted_projects` ([MCP servers](#mcp-servers)) |
 | `~/.config/hone/HONE.md`, `<project root>/HONE.md`, `<cwd>/HONE.md` | `hone` | Markdown | **yes** ([HONE.md](#honemd)) |
@@ -966,7 +966,7 @@ Don't attach audit logs or receipts from private work to public bug reports.
 
 | Variable | Purpose |
 |---|---|
-| `ANTHROPIC_API_KEY` | Anthropic API key; also drives `honed`'s `POST /run` |
+| `ANTHROPIC_API_KEY` | Anthropic API key, for `hone` and for `honed`'s Anthropic models |
 | `OPENAI_API_KEY` | OpenAI key, or the token for an OpenAI-compatible endpoint |
 | `HONE_OPENAI_BASE_URL` | OpenAI-compatible endpoint URL (DeepSeek, Qwen, Kimi, OpenRouter, vLLM, ...) |
 | `HONE_OPENAI_MODEL` | Model name for that endpoint (default `gpt-4o`) |
@@ -1016,6 +1016,26 @@ Don't attach audit logs or receipts from private work to public bug reports.
 | `RUST_LOG` | Log filter, e.g. `warn`, `hone_core=debug` |
 
 </details>
+
+<a id="honed-models"></a>
+**Which model `honed` runs.** At start, `honed` reads the user `~/.config/hone/config.toml`
+for `default_model` and `[providers.*]`.
+- **Not read:** the project file, which is untrusted, and `[[routing]]` and `fallback_models`,
+  which apply to `hone` only.
+- **Default:** a run with no `model` uses `default_model`. The legacy page at `/` starts on
+  `server default` and sends no model unless you pick one. With none, or with a `claude-cli:`
+  or `gemini-cli:` model (those run their own tools), it uses `anthropic:claude-sonnet-4-6`.
+- **Model in the request:** `POST /run` and `POST /orchestrate` take `anthropic:`, `openai:`
+  and `ollama:` ids; an id without a prefix is an Anthropic id. Any other id gets HTTP 400.
+- **Keys:** `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or the variable named by `api_key_env`.
+  A missing key ends the run with one `error` event, for example
+  `ANTHROPIC_API_KEY is not configured on this server.`
+- **Ollama address:** `[providers.ollama] base_url`, default `http://localhost:11434`.
+- **Messages at start:**
+  - when the user file sets a model, `honed` prints it (`honed: default model … (from …)`);
+  - when the default model's key isn't set, a warning names the variable it needs;
+  - a user file that doesn't parse is ignored, with a warning.
+- **Distributed worker:** a worker (`HONE_WORKER_COORDINATOR`) still picks its provider as before.
 
 <a id="server-configuration"></a>
 
