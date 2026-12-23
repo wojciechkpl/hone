@@ -2900,6 +2900,7 @@ dependencies = [
  "async-trait",
  "blake3",
  "futures",
+ "hone-config",
  "hone-proto",
  "mockall",
  "reqwest 0.12.28",

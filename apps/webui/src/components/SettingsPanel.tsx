@@ -1,6 +1,7 @@
 import { For, Show, createResource, createSignal, type Component } from "solid-js";
 import {
   FONT_SIZES,
+  tokenEpoch,
   resetAll,
   setSettingsOpen,
   update,
@@ -9,6 +10,7 @@ import {
   type FontSize,
 } from "../lib/settings";
 import {
+  apiFetch,
   deleteRequest,
   getJson,
   postJson,
@@ -144,24 +146,19 @@ export const SettingsPanel: Component<Props> = (props) => {
               </div>
             </Section>
 
-            <Section title="Daemon endpoint">
-              <p
-                style={{
-                  margin: 0,
-                  "font-size": "0.8em",
-                  color: "var(--text-secondary)",
-                }}
+            <Section title="Daemon token">
+              <label
+                for="daemon-token"
+                style={{ display: "block", "margin-bottom": "4px" }}
               >
-                Override the API base URL — leave blank to use the same
-                origin (the default when honed serves the SPA at /ui).
-              </p>
+                Daemon token
+              </label>
               <input
-                type="text"
-                placeholder="https://my-vm:3117"
-                value={settings().daemonUrlOverride}
-                onInput={(e) =>
-                  update({ daemonUrlOverride: e.currentTarget.value.trim() })
-                }
+                id="daemon-token"
+                type="password"
+                autocomplete="new-password"
+                value={settings().token}
+                onInput={(e) => update({ token: e.currentTarget.value })}
                 style={{ width: "100%" }}
               />
               <p
@@ -171,10 +168,8 @@ export const SettingsPanel: Component<Props> = (props) => {
                   color: "var(--text-muted)",
                 }}
               >
-                Note: this Phase 3A slice persists the setting but the
-                fetch helpers don't read it yet (next slice). Use
-                Vite's dev proxy or a Tauri shell for cross-origin
-                workflows today.
+                Only needed when honed has HONE_AUTH_TOKEN set. Stored in this
+                browser only.
               </p>
             </Section>
 
@@ -207,7 +202,7 @@ export const SettingsPanel: Component<Props> = (props) => {
               onClick={() => {
                 if (
                   confirm(
-                    "Reset all settings to defaults? Sessions and conversation history are kept.",
+                    "Reset all settings to defaults? This also clears the daemon token. Sessions and conversation history are kept.",
                   )
                 ) {
                   resetAll();
@@ -271,7 +266,7 @@ const TunnelSection: Component = () => {
     try {
       // GET /tunnel returns the TunnelInfo when active; honed responds
       // 204 No Content when not. We pretend that's null.
-      const resp = await fetch("/tunnel");
+      const resp = await apiFetch("/tunnel");
       if (resp.status === 204) return null;
       if (!resp.ok) throw new Error(`tunnel status: ${resp.status}`);
       return (await resp.json()) as TunnelInfo;
@@ -287,7 +282,7 @@ const TunnelSection: Component = () => {
     setBusy(true);
     setError(null);
     try {
-      const resp = await postJson("/tunnel", { local_port: 3117 }, null);
+      const resp = await postJson("/tunnel", { local_port: 3117 });
       if (!resp.ok) throw new Error(`start ${resp.status}`);
       setVersion(version() + 1);
     } catch (e) {
@@ -383,13 +378,16 @@ const TunnelSection: Component = () => {
 
 const TeamUsageSection: Component = () => {
   const [version, setVersion] = createSignal(0);
-  const [usage] = createResource(version, async () => {
+  const [usage] = createResource(
+    () => ({ v: version(), e: tokenEpoch() }),
+    async () => {
     try {
-      return await getJson<TeamUsage>("/team/usage", null);
+      return await getJson<TeamUsage>("/team/usage");
     } catch {
       return null;
     }
-  });
+    },
+  );
 
   return (
     <Section title="Team usage">

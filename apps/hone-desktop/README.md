@@ -2,10 +2,19 @@
 
 Phase 1 of the GUI roadmap (see `priv/hone-gui-design-2026-05.md`).
 
-This is a **placeholder shell**: it spawns or connects to `honed`, displays
-its health, and exposes a tiny command palette + system tray. The full
-SolidJS web UI lands in a later phase and will be loaded into this same
-shell.
+The desktop app is a working client for `honed`. It starts or connects to a
+`honed`, and its own page in `dist/` covers more than the web UI does:
+- streaming chat with tool-call cards and a cost meter;
+- step-mode approvals;
+- multi-agent orchestration with a live task tree;
+- evals, provenance, memory and sandbox views;
+- the MCP marketplace;
+- agent forking;
+- a daemon switcher, a command palette and a system tray.
+
+The SolidJS web UI in `apps/webui` is a separate client, served by `honed` at
+`/ui` for browsers and phones. The desktop app keeps its own page and doesn't
+load `/ui`.
 
 ## Layout
 
@@ -22,7 +31,7 @@ apps/hone-desktop/
     ├── build.rs
     ├── capabilities/
     │   └── default.json
-    ├── icons/         (placeholder PNGs — replace before bundling)
+    ├── icons/         Hone monogram icons (scripts/generate_icons.py)
     └── src/
         ├── main.rs
         ├── lib.rs
@@ -43,10 +52,8 @@ The Tauri 2 toolchain needs:
 - Linux only: `webkit2gtk-4.1` and `libayatana-appindicator3` development packages.
 - Optionally `cargo install tauri-cli@^2` for the `cargo tauri` subcommand.
 
-No Node.js / npm is required for v0.0.1 — the frontend is plain static
-HTML/CSS/JS in `dist/`. When the SolidJS web UI is added later, a Node
-toolchain becomes a dev dependency for *building* the frontend, but the
-final bundle is still served from `dist/`.
+No Node.js / npm is needed: the frontend is plain static HTML/CSS/JS in
+`dist/`. (Node is needed only to build the separate web UI in `apps/webui`.)
 
 ## Develop
 
@@ -100,9 +107,9 @@ cargo tauri build
 ```
 
 Produces a platform-native installer in `target/release/bundle/`. The
-icons in `src-tauri/icons/` are placeholder transparent PNGs; replace them
-with real artwork before shipping. `cargo tauri icon path/to/source.png`
-generates the full set from a single 1024×1024 source.
+icons in `src-tauri/icons/` come from `scripts/generate_icons.py`;
+`cargo tauri icon path/to/source.png` generates a full set from a single
+1024×1024 source instead.
 
 ## Phase 2 status
 
@@ -287,8 +294,7 @@ from the design doc ship with daemon endpoint + GUI surface + tests.
   status icon (queued/running/completed/failed), budget bar at the
   bottom. Worker nodes pulse while running.
 
-Beyond Phase 2: real chat UI styling (will move to the SolidJS web UI),
-auto-update, real icon artwork, in-process embed of `honed`.
+Beyond Phase 2: auto-update and an in-process embed of `honed`.
 
 ## Architecture invariants
 

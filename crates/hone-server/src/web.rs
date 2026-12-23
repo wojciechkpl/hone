@@ -68,6 +68,7 @@ textarea::placeholder{color:var(--muted)}
 <header>
   <span class="logo">⬡ Hone</span>
   <select id="model">
+    <option value="" selected>server default</option>
     <option value="claude-sonnet-4-6">claude-sonnet-4-6</option>
     <option value="claude-opus-4-7">claude-opus-4-7</option>
     <option value="claude-haiku-4-5-20251001">claude-haiku-4-5</option>
@@ -251,7 +252,7 @@ function handleEvent2(type, payload) {
 async function runStream(prompt) {
   const body = {
     prompt,
-    model: modelEl.value,
+    model: modelEl.value || undefined,
     history: [...history],
     working_dir: wdEl.value.trim() || undefined,
   };

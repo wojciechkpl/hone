@@ -12,6 +12,7 @@ description = "Model provider abstraction and adapters for Hone"
 
 [dependencies]
 hone-proto = { workspace = true }
+hone-config = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

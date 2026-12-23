@@ -1,3 +1,4 @@
+import { tokenEpoch } from "../lib/settings";
 import {
   For,
   Show,
@@ -36,11 +37,11 @@ export const WorkflowsPanel: Component<Props> = (props) => {
   const [createOpen, setCreateOpen] = createSignal(false);
 
   const [recipes] = createResource(
-    () => ({ open: open(), v: refresh() }),
+    () => ({ open: open(), v: refresh(), e: tokenEpoch() }),
     async ({ open: o }) => {
       if (!o) return [];
       try {
-        return await getJson<RecipeSummary[]>("/recipes", null);
+        return await getJson<RecipeSummary[]>("/recipes");
       } catch {
         return [];
       }
@@ -54,7 +55,6 @@ export const WorkflowsPanel: Component<Props> = (props) => {
       try {
         return await getJson<RecipeDetail>(
           `/recipes/${encodeURIComponent(name)}`,
-          null,
         );
       } catch {
         return null;
@@ -347,7 +347,6 @@ const CreateForm: Component<{ onCreated: () => void }> = (props) => {
           description: description().trim() || null,
           steps: [{ name: stepName().trim(), prompt: stepPrompt().trim() }],
         },
-        null,
       );
       if (!resp.ok) {
         const text = await resp.text().catch(() => "");

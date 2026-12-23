@@ -16,7 +16,7 @@ type Props = {
 
 async function fetchListing(path: string): Promise<FileEntry[]> {
   const url = path ? `/files?path=${encodeURIComponent(path)}` : "/files";
-  return getJson<FileEntry[]>(url, null);
+  return getJson<FileEntry[]>(url);
 }
 
 export const FileTreeBrowser: Component<Props> = (props) => {

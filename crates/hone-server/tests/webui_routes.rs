@@ -72,3 +72,49 @@ async fn ui_routes_are_public_when_auth_token_is_set() {
         "/ui must be reachable without auth, got 401",
     );
 }
+
+/// Exact policy from the Phase A spec (A0, R2). Duplicated on purpose:
+/// the integration test must not import the implementation's constant.
+const EXPECTED_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+#[tokio::test]
+async fn ui_routes_that_answer_200_carry_csp_and_nosniff() {
+    let mut ok_routes = 0;
+    for uri in ["/ui", "/ui/", "/ui/sessions/abc"] {
+        let app = router(AppState::new(None));
+        let resp = app
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        if resp.status() == StatusCode::OK {
+            ok_routes += 1;
+            let csp = resp
+                .headers()
+                .get("content-security-policy")
+                .unwrap_or_else(|| panic!("{uri}: missing content-security-policy"));
+            assert_eq!(csp.to_str().unwrap(), EXPECTED_CSP, "{uri}");
+            let nosniff = resp
+                .headers()
+                .get("x-content-type-options")
+                .unwrap_or_else(|| panic!("{uri}: missing x-content-type-options"));
+            assert_eq!(nosniff.to_str().unwrap(), "nosniff", "{uri}");
+        } else {
+            assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{uri}");
+        }
+    }
+    // Make the "web UI not built" case loud instead of a silent pass:
+    // when dist/index.html exists at build time, every route must be 200.
+    let dist_index =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/webui/dist/index.html");
+    if dist_index.exists() {
+        assert_eq!(
+            ok_routes, 3,
+            "dist is built, so all three routes must answer 200"
+        );
+    } else {
+        panic!(
+            "apps/webui/dist/index.html is missing: build the web UI (`make webui`) \
+             so the CSP headers can be checked on real routes"
+        );
+    }
+}

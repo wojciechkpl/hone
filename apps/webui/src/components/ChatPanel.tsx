@@ -6,7 +6,6 @@ import {
   type OrchestrateRequest,
   type RunRequest,
 } from "../lib/sse";
-import { baseUrl } from "../lib/api";
 import { parseMarkdown, type Node as MdNode } from "../lib/markdown";
 import { addUsage } from "../lib/cost";
 import { ensureSession, touchSession, useActiveSession } from "../lib/session";
@@ -355,8 +354,6 @@ export const ChatPanel: Component<ChatPanelProps> = (props) => {
     }
 
     aborter = streamRun(
-      baseUrl,
-      null,
       body,
       {
         onEvent: dispatch,
@@ -407,8 +404,6 @@ export const ChatPanel: Component<ChatPanelProps> = (props) => {
       body.approval_policy = { AskRisky: { always_allowed: [] } };
     }
     aborter = streamOrchestrate(
-      baseUrl,
-      null,
       body,
       {
         onEvent: dispatch,

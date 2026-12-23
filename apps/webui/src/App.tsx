@@ -7,7 +7,7 @@ import { FilePreviewPanel } from "./components/FilePreviewPanel";
 import { SplitGutter } from "./components/SplitGutter";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { WorkflowsPanel } from "./components/WorkflowsPanel";
-import { getJson, type DaemonHealth } from "./lib/api";
+import { UNAUTHORIZED_MESSAGE, getJson, unauthorized, type DaemonHealth } from "./lib/api";
 import { resetCost } from "./lib/cost";
 import { ensureSession, useActiveSession } from "./lib/session";
 import { usePreviewOpen, useSplitRatio } from "./lib/preview";
@@ -38,7 +38,7 @@ export const App: Component = () => {
 
   async function probeHealth() {
     try {
-      await getJson<DaemonHealth>("/health", null);
+      await getJson<DaemonHealth>("/health");
       setHealthy(true);
     } catch {
       setHealthy(false);
@@ -63,6 +63,25 @@ export const App: Component = () => {
 
   return (
     <>
+      <Show when={unauthorized()}>
+        <div
+          role="alert"
+          style={{
+            "grid-area": "banner",
+            display: "flex",
+            "align-items": "center",
+            "justify-content": "space-between",
+            gap: "12px",
+            padding: "8px 14px",
+            background: "var(--surface-raised)",
+            color: "var(--text-primary)",
+            "border-bottom": "1px solid var(--surface-border)",
+          }}
+        >
+          <span>{UNAUTHORIZED_MESSAGE}</span>
+          <button onClick={() => setSettingsOpen(true)}>Open Settings</button>
+        </div>
+      </Show>
       <TopBar
         theme={theme()}
         onCycleTheme={cycleTheme}

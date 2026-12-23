@@ -23,8 +23,9 @@ body {
 
 #root {
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto auto 1fr auto;
   grid-template-areas:
+    "banner"
     "topbar"
     "main"
     "statusbar";

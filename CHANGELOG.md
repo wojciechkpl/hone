@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Changed: `honed` runs the model from your `config.toml`
+
+- **Before:** `honed` ran every turn on an Anthropic model with `ANTHROPIC_API_KEY`, and refused any other model id with HTTP 400. A `default_model` or `[providers.*]` in `~/.config/hone/config.toml` was ignored. So a turn that ran on Ollama in the terminal failed in the web UI, the desktop app or on a phone.
+- **Now:**
+  - `honed` reads the user `config.toml` at start and runs its `default_model` through the provider set up there. Anthropic, OpenAI-compatible and Ollama models work. It prints the model it chose, and warns when that model's key isn't set. With no `default_model`, it uses `anthropic:claude-sonnet-4-6` as before.
+  - `POST /run` and `POST /orchestrate` also accept `openai:` and `ollama:` ids. `claude-cli:` and `gemini-cli:` stay refused, because those CLIs run their own tools.
+  - The legacy page at `/` starts on a new **server default** choice, which sends no model. It used to send `claude-sonnet-4-6`.
+  - The project `config.toml`, `[[routing]]` and `fallback_models` aren't read by `honed`. The distributed worker keeps its own provider choice.
+- **What to do:** nothing, if you want `honed` to run the same model as `hone`. If your `default_model` isn't an Anthropic model and you still want `honed` on Anthropic, pick it on the legacy page at `/`, or send `model` in the request. The web UI and the desktop app don't send one yet.
+
+### Changed: the web UI sends `honed`'s token, and runs under a Content Security Policy
+
+- **Before:** the web UI sent no `Authorization` header on any request, so it worked only against a `honed` started without `HONE_AUTH_TOKEN`; against one with a token, the agent list, file preview, approvals and runs all failed. Its "Daemon endpoint" setting was saved but never used.
+- **Now:**
+  - Settings has a **Daemon token** field. The token is stored in that browser only, and every request sends it.
+  - While `honed` answers 401, a banner says the daemon needs a token, with a button that opens Settings. A request sent with an older token, or to the public `/health`, doesn't change the banner.
+  - The "Daemon endpoint" setting is gone: the web UI always talks to the `honed` that serves it.
+  - Every file under `/ui` is served with `Content-Security-Policy` (scripts, styles, images and connections from `honed` only; WebAssembly allowed for syntax highlighting; no framing) and `X-Content-Type-Options: nosniff`.
+  - The web UI has home-screen icons for iPhone and Android.
+- **What to do:** if your `honed` has `HONE_AUTH_TOKEN` set, open Settings in the web UI once and paste the token. To use it from a phone, see [Hone on Your Phone](docs/tutorials/hone-on-your-phone.md), which also explains why a token should always be set.
+
 ### Changed: a project's MCP servers start only in folders you trust
 
 - **Before:** `hone` started every server in `.hone/mcp.json` of the folder it ran in, with no check, and a project entry replaced a server of the same name in `~/.config/hone/mcp.json`. Running `hone` in a cloned repository started whatever commands it listed.

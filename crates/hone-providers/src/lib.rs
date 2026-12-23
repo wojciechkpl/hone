@@ -5,6 +5,7 @@ pub mod context_windows;
 mod date_suffix;
 pub mod error;
 pub mod fallback;
+pub mod from_settings;
 pub mod mock;
 pub mod model_dispatch;
 pub mod pricing;

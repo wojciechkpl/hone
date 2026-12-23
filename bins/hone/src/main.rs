@@ -47,9 +47,9 @@ use hone_index::{IndexWatcher, SqliteIndex, WatcherHandle};
 use hone_mcp::McpManager;
 use hone_memory::{MemoryStore, SqliteStore};
 use hone_proto::{AgentEvent, Content, Message, ModelId, PricingEntry, ToolApprovalPolicy};
+use hone_providers::from_settings::{anthropic_provider, ollama_base_url, openai_provider};
 use hone_providers::{
-    ClaudeCliProvider, GeminiCliProvider, ModelProvider, adapters::anthropic::AnthropicProvider,
-    adapters::ollama::OllamaProvider, adapters::openai::OpenAiProvider,
+    ClaudeCliProvider, GeminiCliProvider, ModelProvider, adapters::ollama::OllamaProvider,
 };
 use hone_recipes::Recipe;
 use hone_sandbox::SandboxBuilder;
@@ -492,29 +492,6 @@ async fn binary_on_path(name: &str) -> bool {
         .await
         .map(|o| o.status.success())
         .unwrap_or(false)
-}
-
-fn anthropic_provider(eff: &Effective, key: String) -> AnthropicProvider {
-    match &eff.anthropic.base_url {
-        Some(url) => AnthropicProvider::with_base_url(key, url.clone()),
-        None => AnthropicProvider::new(key),
-    }
-}
-
-fn openai_provider(eff: &Effective, key: String) -> OpenAiProvider {
-    match &eff.openai.base_url {
-        Some(url) => OpenAiProvider::with_base_url(key, url.clone()),
-        None => OpenAiProvider::new(key),
-    }
-}
-
-fn ollama_base_url(eff: &Effective) -> String {
-    eff.ollama
-        .base_url
-        .as_deref()
-        .unwrap_or("http://localhost:11434")
-        .trim_end_matches('/')
-        .to_owned()
 }
 
 /// Build the provider an explicit model choice names (all five prefixes).

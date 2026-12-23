@@ -250,14 +250,19 @@ async fn test_r6_orchestrate_when_model_has_whitespace_should_trim_and_price() {
     }
 }
 
-const REJECTED: [&str; 7] = [
+// A6 (docs/plans/honed-models-spec.md): `openai:` and `ollama:` ids are accepted now, so they
+// left this list. `claude-cli:` and `gemini-cli:` run their own tools and are refused.
+const REJECTED: [&str; 10] = [
     "anthropic:   ",
-    "openai:claude-opus-4-7",
     "x:claude-opus-4-7",
-    "ollama:llama3",
+    "claude-cli:sonnet",
+    "gemini-cli:pro",
+    "ollama:",
+    "qwen3.8:27b",
     "",
     "   ",
     "\t\n",
+    "foo:bar",
 ];
 
 /// R5/R6: `POST /run` answers 400 before the stream opens and records nothing.

@@ -8,18 +8,25 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "shiki": "^1.24.4",
     "solid-js": "^1.9.3"
   },
   "devDependencies": {
+    "@types/node": "^22.20.8",
     "@unocss/preset-mini": "^0.65.4",
     "@unocss/vite": "^0.65.4",
+    "jsdom": "^31.3.0",
     "typescript": "^5.7.2",
     "unocss": "^0.65.4",
     "vite": "^6.0.7",
-    "vite-plugin-solid": "^2.11.0"
+    "vite-plugin-solid": "^2.11.0",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26"
   }
 }

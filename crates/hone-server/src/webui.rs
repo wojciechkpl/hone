@@ -1,10 +1,10 @@
 //! Static asset serving for the SolidJS web UI.
 //!
-//! In release builds the contents of `apps/webui/dist/` are embedded
-//! directly into the binary via `rust-embed`. In debug builds the
-//! crate falls back to filesystem reads for fast iteration. Both modes
-//! transparently 404 when the dist directory is missing — it's not
-//! required for honed to start.
+//! The contents of `apps/webui/dist/` are embedded into the binary via
+//! `rust-embed`, in debug builds too (its `debug-embed` feature), so
+//! rebuild honed after `make webui` to serve a new build. Without a
+//! built web UI the routes answer 404; it's not required for honed to
+//! start.
 //!
 //! Routes:
 //! - `GET /ui` and `GET /ui/` → serve `index.html`
@@ -54,6 +54,9 @@ fn serve_asset_or_index(path: &str) -> Response {
         .into_response()
 }
 
+/// CSP for `/ui`: `'wasm-unsafe-eval'` because Shiki's Oniguruma engine compiles WebAssembly, `style-src-attr 'unsafe-inline'` because Shiki's HTML sets `style` attributes (`<style>` elements stay blocked).
+pub(crate) const WEBUI_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
 fn embedded_file_response(path: &str, body: &[u8]) -> Response {
     let mime = mime_guess::from_path(path).first_or_octet_stream();
     let cache_control = if path.starts_with("assets/") {
@@ -63,20 +66,24 @@ fn embedded_file_response(path: &str, body: &[u8]) -> Response {
         // index.html and the favicon: short cache so deploys are seen.
         "public, max-age=60"
     };
-    let mut response = Response::builder()
+    Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime.essence_str())
-        .header(header::CACHE_CONTROL, HeaderValue::from_static(cache_control))
-        .body(Body::from(body.to_vec()));
-    if response.is_err() {
-        // Header value construction failed — fall back to a plain 200.
-        response = Response::builder()
-            .status(StatusCode::OK)
-            .body(Body::from(body.to_vec()));
-    }
-    response.unwrap_or_else(|_| {
-        (StatusCode::INTERNAL_SERVER_ERROR, "response build failed").into_response()
-    })
+        .header(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static(cache_control),
+        )
+        .header(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(WEBUI_CSP),
+        )
+        .header(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        )
+        .body(Body::from(body.to_vec()))
+        // Never serve the file without the security headers.
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 /// Strip a leading `/`, reject `..`, and treat empty-string as `index.html`.
@@ -115,5 +122,82 @@ mod tests {
             "unexpected status: {}",
             resp.status()
         );
+    }
+
+    // ---- A0: Content-Security-Policy + nosniff on every served file ----
+
+    const EXPECTED_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+    fn header_str<'a>(resp: &'a Response, name: &str) -> &'a str {
+        resp.headers()
+            .get(name)
+            .unwrap_or_else(|| panic!("missing header {name}"))
+            .to_str()
+            .unwrap()
+    }
+
+    #[test]
+    fn webui_csp_has_the_exact_spec_value() {
+        assert_eq!(WEBUI_CSP, EXPECTED_CSP);
+    }
+
+    #[test]
+    fn webui_csp_contains_required_directives() {
+        for needle in [
+            "script-src 'self' 'wasm-unsafe-eval'",
+            "frame-ancestors 'none'",
+            "connect-src 'self'",
+            "object-src 'none'",
+        ] {
+            assert!(
+                WEBUI_CSP.contains(needle),
+                "CSP lacks `{needle}`: {WEBUI_CSP}"
+            );
+        }
+    }
+
+    #[test]
+    fn webui_csp_forbids_unsafe_eval_and_inline_scripts() {
+        // The quoted token `'unsafe-eval'` must not appear anywhere
+        // (`'wasm-unsafe-eval'` is a different token and is allowed).
+        assert!(
+            !WEBUI_CSP
+                .split_whitespace()
+                .any(|t| t.trim_end_matches(';') == "'unsafe-eval'")
+        );
+        let script_src = WEBUI_CSP
+            .split(';')
+            .map(str::trim)
+            .find(|d| d.starts_with("script-src"))
+            .expect("script-src directive");
+        assert!(!script_src.contains("'unsafe-inline'"), "{script_src}");
+        assert!(!script_src.contains("'unsafe-eval'"), "{script_src}");
+    }
+
+    #[test]
+    fn embedded_file_response_sets_csp_and_nosniff_on_index() {
+        let resp = embedded_file_response("index.html", b"<html></html>");
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(header_str(&resp, "content-security-policy"), WEBUI_CSP);
+        assert_eq!(header_str(&resp, "x-content-type-options"), "nosniff");
+    }
+
+    #[test]
+    fn embedded_file_response_sets_csp_and_nosniff_on_hashed_asset() {
+        let resp = embedded_file_response("assets/index-abc123.js", b"console.log(1)");
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(header_str(&resp, "content-security-policy"), WEBUI_CSP);
+        assert_eq!(header_str(&resp, "x-content-type-options"), "nosniff");
+    }
+
+    #[test]
+    fn embedded_file_response_keeps_cache_control_alongside_security_headers() {
+        let asset = embedded_file_response("assets/a.js", b"x");
+        assert_eq!(
+            header_str(&asset, "cache-control"),
+            "public, max-age=31536000, immutable"
+        );
+        let index = embedded_file_response("index.html", b"x");
+        assert_eq!(header_str(&index, "cache-control"), "public, max-age=60");
     }
 }

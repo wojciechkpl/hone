@@ -13,16 +13,21 @@ async fn main() -> Result<()> {
     hone_tools::install_panic_cleanup();
     // Every executor's agents are priced per model: the default table plus the
     // user's `[pricing]` (a broken config file falls back to the table alone).
+    // The same layer feeds `[pricing]` here and the model settings further down.
+    let mut user_config_error: Option<String> = None;
+    let user_layer = std::env::var("HOME").ok().and_then(|home| {
+        hone_config::resolve::ConfigLayer::load(
+            &std::path::PathBuf::from(home).join(".config/hone/config.toml"),
+        )
+        .map_err(|e| {
+            eprintln!("honed: ignoring [pricing] of the user config: {e}");
+            user_config_error = Some(e.to_string());
+        })
+        .ok()
+        .flatten()
+    });
     {
-        let user = std::env::var("HOME").ok().and_then(|home| {
-            hone_config::resolve::ConfigLayer::load(
-                &std::path::PathBuf::from(home).join(".config/hone/config.toml"),
-            )
-            .map_err(|e| eprintln!("honed: ignoring [pricing] of the user config: {e}"))
-            .ok()
-            .flatten()
-        });
-        if let Ok(lookup) = hone_server::build_price_lookup(user.as_ref(), None)
+        if let Ok(lookup) = hone_server::build_price_lookup(user_layer.as_ref(), None)
             .or_else(|_| hone_server::build_price_lookup(None, None))
         {
             hone_core::set_default_price_lookup(lookup);
@@ -45,6 +50,13 @@ async fn main() -> Result<()> {
         println!("Options:");
         println!("  -h, --help     Print this help message");
         println!("  -V, --version  Print version");
+        println!();
+        println!(
+            "Model: default_model and [providers.*] in ~/.config/hone/config.toml (else anthropic:claude-sonnet-4-6);"
+        );
+        println!(
+            "       keys come from ANTHROPIC_API_KEY / OPENAI_API_KEY or the api_key_env named there"
+        );
         println!();
         println!("Environment:");
         println!(
@@ -208,7 +220,25 @@ async fn main() -> Result<()> {
             None
         };
 
-    let mut state = AppState::with_sessions(auth_token, sessions).with_tunnel(tunnel_manager);
+    let models = match user_config_error {
+        Some(error) => {
+            eprintln!("honed: warning: ignoring the user config for models: {error}");
+            hone_server::ServerModels::default()
+        }
+        None => hone_server::ServerModels::from_user_config(user_layer.as_ref(), &|k| {
+            std::env::var(k).ok()
+        })
+        .unwrap_or_else(|error| {
+            eprintln!("honed: warning: ignoring the user config for models: {error}");
+            hone_server::ServerModels::default()
+        }),
+    };
+    for note in &models.notes {
+        eprintln!("{note}");
+    }
+    let mut state = AppState::with_sessions(auth_token, sessions)
+        .with_tunnel(tunnel_manager)
+        .with_models(models);
     if let Some(ref store) = distributed_store {
         state = state.with_distributed_store(Arc::clone(store));
     }
