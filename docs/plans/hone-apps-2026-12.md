@@ -48,7 +48,7 @@ stream, approve or deny a step, read the files it touched, stop it.
 | G6 | App Store and TestFlight uploads need Xcode 26 and the iOS 26 SDK since 28 April 2026. Google Play needs target API 36 since 31 August 2026. | build Mac | Store builds need an Xcode upgrade first. The disk is 98 % full. |
 | G7 | A laptop that sleeps takes `honed` with it. | deployment | The phone loses its daemon whenever the lid closes. |
 | G8 | The web UI has no test runner and no Content Security Policy. | `apps/webui/package.json`, `/ui` responses | Fixes there are untested, and a stored token has no CSP behind it. |
-| G10 | `honed` checks neither `Host` nor `Origin`, and on loopback it needs no token (found 2026-12-21). | `crates/hone-server` | A web page open in a browser on the host can reach a token-less `honed` through DNS rebinding and start runs with shell tools. The how-to must require `HONE_AUTH_TOKEN`; a `Host` allowlist in `honed` is a follow-up. |
+| G10 | `honed` checks neither `Host` nor `Origin`, and on loopback it needs no token (found 2026-12-21). | `crates/hone-server` | A web page open in a browser on the host can reach a token-less `honed` through DNS rebinding and start runs with shell tools. The how-to must require `HONE_AUTH_TOKEN`; a `Host` allowlist in `honed` is a follow-up. **2026-12-23:** the allowlist is specified in `docs/plans/honed-host-check-spec.md` (`HONE_ALLOWED_HOSTS`). |
 | G9 | `honed` runs turns only on Anthropic models with `ANTHROPIC_API_KEY`; any other model id is a 400 (found 2026-12-21). | `crates/hone-server/src/execution.rs` `run_model_id`, provider built from `provider_key` | Without an Anthropic key, no surface (web UI, phones, desktop app) can run a turn, whatever model the user config names. |
 
 ## 3. Routes compared

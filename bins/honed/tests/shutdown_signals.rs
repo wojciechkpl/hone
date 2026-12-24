@@ -118,7 +118,7 @@ impl Honed {
         enq.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         write!(
             enq,
-            "POST /distributed/plans/p1/enqueue HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\
+            "POST /distributed/plans/p1/enqueue HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
              Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{task}",
             task.len()
         )
@@ -131,7 +131,7 @@ impl Honed {
         s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         write!(
             s,
-            "GET /distributed/plans/p1/events HTTP/1.1\r\nHost: x\r\nAccept: text/event-stream\r\n\r\n"
+            "GET /distributed/plans/p1/events HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n"
         )
         .unwrap();
         let mut got = Vec::new();

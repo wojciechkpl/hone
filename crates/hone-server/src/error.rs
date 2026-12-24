@@ -17,6 +17,9 @@ pub enum ServerError {
     NotParticipant { session_id: String, user_id: String },
     #[error("Forbidden: only the session owner can perform this action")]
     Forbidden,
+    /// The request's `Host` isn't one `honed` answers to (the message is the body).
+    #[error("{0}")]
+    HostNotAllowed(String),
 }
 
 impl IntoResponse for ServerError {
@@ -48,6 +51,7 @@ impl IntoResponse for ServerError {
                 StatusCode::FORBIDDEN,
                 "Forbidden: only the session owner can perform this action".to_owned(),
             ),
+            ServerError::HostNotAllowed(message) => (StatusCode::FORBIDDEN, message.clone()),
         };
 
         let body = axum::Json(json!({ "error": message }));

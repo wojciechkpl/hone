@@ -69,6 +69,9 @@ async fn main() -> Result<()> {
             "  HONE_BIND          Host to bind (default: 0.0.0.0). Use 127.0.0.1 for loopback-only"
         );
         println!(
+            "  HONE_ALLOWED_HOSTS Extra host names honed answers to, comma-separated (localhost and IP addresses are always allowed; * turns the check off)"
+        );
+        println!(
             "  HONE_ALLOW_UNAUTH  Set to '1' to allow unauthenticated non-loopback bind (NOT recommended)"
         );
         println!(
@@ -151,6 +154,17 @@ async fn main() -> Result<()> {
             std::process::exit(2);
         }
     };
+    // Which `Host` names honed answers to (DNS-rebinding guard); a bad entry stops start-up.
+    let mut allowed_hosts = match hone_server::HostAllowlist::for_daemon(
+        std::env::var("HONE_ALLOWED_HOSTS").ok().as_deref(),
+        &bind_host,
+    ) {
+        Ok(list) => list,
+        Err(error) => {
+            eprintln!("honed: {error}");
+            std::process::exit(2);
+        }
+    };
     if warn_unauth {
         tracing::warn!(
             "starting WITHOUT bearer-token authentication (HONE_AUTH_TOKEN unset or empty); \
@@ -192,7 +206,12 @@ async fn main() -> Result<()> {
 
     let tunnel_manager: Arc<dyn TunnelManager> = if BoreTunnelManager::is_available().await {
         tracing::info!("using bore tunnel backend");
-        Arc::new(BoreTunnelManager::new())
+        let bore = BoreTunnelManager::new();
+        // A browser reaching the tunnel sends `Host: <bore server>:<port>` (spec H3).
+        if let Ok(list) = allowed_hosts.clone().with_name(bore.server_host()) {
+            allowed_hosts = list;
+        }
+        Arc::new(bore)
     } else {
         tracing::info!("using mock tunnel backend (install bore CLI for real tunneling)");
         Arc::new(MockTunnelManager::new())
@@ -236,9 +255,11 @@ async fn main() -> Result<()> {
     for note in &models.notes {
         eprintln!("{note}");
     }
+    eprintln!("{}", allowed_hosts.startup_line());
     let mut state = AppState::with_sessions(auth_token, sessions)
         .with_tunnel(tunnel_manager)
-        .with_models(models);
+        .with_models(models)
+        .with_allowed_hosts(allowed_hosts);
     if let Some(ref store) = distributed_store {
         state = state.with_distributed_store(Arc::clone(store));
     }

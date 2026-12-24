@@ -38,6 +38,16 @@ impl BoreTunnelManager {
         }
     }
 
+    /// The bore server's host name, without any port.
+    pub fn server_host(&self) -> &str {
+        match self.bore_server.rsplit_once(':') {
+            Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+                host
+            }
+            _ => &self.bore_server,
+        }
+    }
+
     /// Check if the bore binary is available on PATH.
     pub async fn is_available() -> bool {
         Command::new("which")

@@ -224,7 +224,8 @@ signed in, and that each adapter starts. It links to their own sign-in.
   The audit record names the device that approved.
 - **Admin token:** `HONE_AUTH_TOKEN` stays the admin token on the computer; phones never see it.
 - **Host check:** the Host-header allowlist (follow-up G10 in the apps plan) becomes required,
-  because the phone can start agents that have shell access.
+  because the phone can start agents that have shell access. It is specified in
+  `docs/plans/honed-host-check-spec.md`; pairing can fill in `HONE_ALLOWED_HOSTS` later.
 
 ### 5.6 Notifications
 

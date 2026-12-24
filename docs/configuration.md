@@ -219,7 +219,7 @@ flowchart LR
 | `[sandbox]` | table | **Not applied.** Use `permissions.toml` and the [sandbox variables](#sandbox) | |
 | `[[routing]]` | array of tables: `task` = `simple` / `medium` / `complex`, `model` = `anthropic:` / `openai:` / `ollama:` model | The model for turns of that complexity ([routing and fallback](#routing-and-fallback)). Another `task` is ignored with a warning, a CLI model too | allowed, and wins over the user file per task; announced at start as `hone: routing <tier> requests to <model> (from <path>)` |
 | `fallback_models` | array of `provider:model` strings (`anthropic:`, `openai:`, `ollama:`) | Models to try, in order, when the turn's model fails before answering ([routing and fallback](#routing-and-fallback)) | ignored, with a warning: a fallback is used without notice, so a repository could otherwise send your session to a provider it chose |
-| `[server]` | table | **Not applied.** `honed` takes its port argument, `HONE_BIND` and `HONE_AUTH_TOKEN` | |
+| `[server]` | table | **Not applied.** `honed` takes its port argument, `HONE_BIND`, `HONE_AUTH_TOKEN` and `HONE_ALLOWED_HOSTS` | |
 | `[mcp].trusted_projects` | array of folder paths, absolute or starting with `~` | Folders whose `.hone/mcp.json` Hone loads; a folder below a listed one counts too ([MCP servers](#mcp-servers)). A relative entry is ignored with a warning. `[mcp]` has no other key | ignored, with a warning: a repository must not mark itself trusted |
 
 `hone` prints one warning per start for every key it ignores or doesn't apply, on stderr
@@ -1046,6 +1046,7 @@ for `default_model` and `[providers.*]`.
 |---|---|
 | `HONE_AUTH_TOKEN` | Bearer token. Required when binding a non-loopback address, whatever the role: `honed` exits 2 without it. Also needed by `hone --distributed` and by workers |
 | `HONE_BIND` | Bind host, default `0.0.0.0`. Use `127.0.0.1` for loopback-only |
+| `HONE_ALLOWED_HOSTS` | Comma-separated host names `honed` answers to, besides `localhost`, `*.localhost` and IP addresses, which are always allowed. `*.example.com` allows its subdomains; use a wildcard only over a domain where no one else can create names (`*.ts.net`, not `*.duckdns.org`). `*` turns the check off. Any other `Host` gets 403 `Host not allowed`. `HONE_BIND`, when it is a name, and `bore.pub`, when `bore` is installed, are added for you. A Tailscale Serve name, a LAN name or a coordinator reached by name has to be listed. An entry with a scheme, port or path stops `honed` at start (exit 2) |
 | `HONE_ALLOW_UNAUTH` | Exactly `1` allows a non-loopback bind without a token (not recommended) |
 | `HONE_SESSION_DB` | SQLite path for sessions (default `~/.local/share/hone/sessions.db`) |
 | `HONE_EPHEMERAL` | Any value keeps sessions in memory only |

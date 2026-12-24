@@ -62,19 +62,28 @@ mkdir -p ~/.config/hone
 
 The parentheses keep `umask 077` to that one command, so only you can read the file.
 
-Always set a token, even though `honed` listens only on the computer itself. `honed`
-doesn't check which host name a request was sent to, so without a token a web page open
-in a browser on that computer could reach it through DNS rebinding and start runs, with
-shell access.
+Always set a token, even though `honed` listens only on the computer itself. Any program
+on that computer can reach it, and Tailscale Serve passes on requests from every device on
+the tailnet. The token stops them from starting runs, which have shell access.
 
 ## 3. Start `honed`
 
 ```bash
 HONE_AUTH_TOKEN="$(cat ~/.config/hone/honed-token)" \
 HONE_BIND=127.0.0.1 \
+HONE_ALLOWED_HOSTS=<host>.<tailnet>.ts.net \
 ANTHROPIC_API_KEY="$(cat ~/.config/hone/anthropic-key)" \
 ./target/release/honed 3117
 ```
+
+`HONE_ALLOWED_HOSTS` is the machine's name on the tailnet: the `https://…` address that
+`tailscale serve status` prints in step 4, without `https://`. Tailscale Serve passes on
+the name the phone used. `honed` answers only to `localhost`, IP addresses and the names
+in `HONE_ALLOWED_HOSTS`, which stops a web page from reaching it through DNS rebinding. If
+you don't know the name yet, leave the line out. The phone will then show
+`Host not allowed: <name>`; add that name and restart `honed`. At start, `honed` prints the
+names it answers to, for example
+`honed: answering to localhost, IP addresses and mac.tail1234.ts.net`.
 
 Leave out the `ANTHROPIC_API_KEY` line if your `default_model` is an Ollama model. When
 `config.toml` sets a model, `honed` prints it at start, for example
@@ -139,5 +148,7 @@ The token is stored in that browser only. Each phone, and each browser, needs it
 | Lists stay empty for a minute, on every device | The shared rate limit was hit; wait a minute. |
 | **daemon down** | `honed` isn't running, or `tailscale serve status` shows nothing. |
 | The page doesn't load at all | Tailscale isn't connected on the phone, or the address lacks `/ui/`. |
+| `{"error":"Host not allowed: …"}` instead of the page | The name isn't in `HONE_ALLOWED_HOSTS`. Add the name shown, without `https://` or a port, then restart `honed`. |
+| **daemon down** in the installed app, and lists showing `→ 403`, while `honed` is running | Same cause: the app loads from its cache, so the message doesn't show. Check that `honed` was started with `HONE_ALLOWED_HOSTS` set to the `ts.net` name. It prints the names at start. |
 | No "Install app" on Android | The page isn't on HTTPS; use the `ts.net` address, not the machine's IP. |
 | Every prompt fails | `honed` can't reach its model. Check the lines it printed at start. `honed: default model` names the model; with no such line it runs `anthropic:claude-sonnet-4-6`. A `needs ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`) warning means the key isn't in `honed`'s environment. An Anthropic or OpenAI model needs its key in `honed`'s environment. An Ollama model needs Ollama running at `[providers.ollama] base_url`. See [What you need](#what-you-need). |
