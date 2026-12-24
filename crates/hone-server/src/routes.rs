@@ -127,6 +127,12 @@ pub fn router(state: AppState) -> Router {
         // Together the two layers close the hole the original implementation
         // had: chunked streams with no `Content-Length` and no size hint are
         // now capped by Layer B.  See `HONE_MAX_BODY_BYTES` in `lib.rs`.
+        // Host check: after the body caps, before rate limiting and auth, so a refused host
+        // is a 403 whatever its token and doesn't use up the rate-limit bucket.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::host_check::host_check_middleware,
+        ))
         .layer(RequestBodyLimitLayer::new(crate::HONE_MAX_BODY_BYTES))
         .layer(middleware::from_fn(body_size_hint_check))
         .with_state(state)

@@ -103,6 +103,8 @@ pub struct AppState {
     pub policy_builtins: bool,
     /// The default model and provider settings from the user `config.toml`.
     pub models: Arc<crate::ServerModels>,
+    /// Host names the server answers to (H1 only by default).
+    pub allowed_hosts: crate::HostAllowlist,
 }
 
 impl AppState {
@@ -127,6 +129,7 @@ impl AppState {
             policy_home: resolve_policy_home(),
             policy_builtins: resolve_policy_builtins(),
             models: Arc::new(crate::ServerModels::default()),
+            allowed_hosts: crate::HostAllowlist::default(),
         }
     }
 
@@ -151,6 +154,7 @@ impl AppState {
             policy_home: resolve_policy_home(),
             policy_builtins: resolve_policy_builtins(),
             models: Arc::new(crate::ServerModels::default()),
+            allowed_hosts: crate::HostAllowlist::default(),
         }
     }
 
@@ -178,6 +182,7 @@ impl AppState {
             policy_home: resolve_policy_home(),
             policy_builtins: resolve_policy_builtins(),
             models: Arc::new(crate::ServerModels::default()),
+            allowed_hosts: crate::HostAllowlist::default(),
         }
     }
 
@@ -196,6 +201,12 @@ impl AppState {
     /// Override the provider key (useful for tests).
     pub fn with_provider_key(mut self, key: Option<String>) -> Self {
         self.provider_key = key;
+        self
+    }
+
+    /// Answer to these host names (see `HostAllowlist`).
+    pub fn with_allowed_hosts(mut self, hosts: crate::HostAllowlist) -> Self {
+        self.allowed_hosts = hosts;
         self
     }
 
