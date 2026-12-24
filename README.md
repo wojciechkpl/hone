@@ -266,6 +266,7 @@ See [routing and fallback](docs/configuration.md#routing-and-fallback).
 ### Also new
 
 - **`honed` runs your configured model.** `honed` now reads `default_model` and `[providers.*]` from `~/.config/hone/config.toml`, so the web UI, the desktop app and a phone run the same Anthropic, OpenAI-compatible or Ollama model as `hone`. See [which model `honed` runs](docs/configuration.md#honed-models).
+- **`honed` answers only to names it knows.** A request whose `Host` isn't `localhost`, an IP address or a name in `HONE_ALLOWED_HOSTS` gets 403, so a web page can't reach `honed` through DNS rebinding. A Tailscale Serve name, a LAN name or a reverse proxy's name has to be listed. See [Host names](docs/tutorials/server-and-remote.md#host-names).
 - **The web UI on your phone.** The web UI now sends `honed`'s token (`HONE_AUTH_TOKEN`) on every request, shows a banner when it is missing or wrong, ships home-screen icons, and is served with a strict Content Security Policy. [Hone on Your Phone](docs/tutorials/hone-on-your-phone.md) installs it on an iPhone or Android phone over Tailscale Serve.
 - **`hone --version` names the commit.** `hone` and `honed` print the commit they were built from and its date, for example `hone 0.1.0 (1030cb88121d 2026-11-14)`, so an old install no longer looks like a current one.
 - **`HONE_CONTEXT_WINDOW`** sets the context window for a model that is served with a smaller one than its name suggests.

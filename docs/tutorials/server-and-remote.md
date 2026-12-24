@@ -194,7 +194,7 @@ Only events from `turn_003` onward are sent.
 
 ## Authentication
 
-The daemon supports bearer token authentication. When `auth_token` is set in config, all requests must include it:
+The daemon supports bearer token authentication. When `HONE_AUTH_TOKEN` is set, every request except `/health`, `/openapi.json` and the web UI's files under `/ui` must include it:
 
 ```bash
 curl -H "Authorization: Bearer your-token" http://localhost:7777/sessions
@@ -204,20 +204,44 @@ Without the header or with an incorrect token:
 
 ```
 HTTP/1.1 401 Unauthorized
-{"error": "missing or invalid authorization"}
+{"error":"Unauthorized"}
 ```
+
+## Host Names
+
+`honed` answers only to host names it knows, so that a web page can't reach it through DNS rebinding: a page whose domain is switched to `127.0.0.1` sends its own domain in `Host`. Always allowed:
+
+- `localhost` and names ending in `.localhost`;
+- any IP address, such as `127.0.0.1`, `192.168.1.5` or `[::1]`;
+- the `HONE_BIND` value when it is a name, and `bore.pub` when the `bore` CLI is installed.
+
+Add other names with `HONE_ALLOWED_HOSTS`, comma-separated. `*.example.com` allows its subdomains, and `*` turns the check off (not recommended). Use a wildcard only over a domain where no one else can create names. `*.ts.net` is fine. `*.duckdns.org` is not: anyone can create a name under it, point it at `127.0.0.1` and reach `honed` again.
+
+```bash
+# a LAN name and a reverse proxy's public name
+HONE_ALLOWED_HOSTS=studio.local,hone.example.com HONE_AUTH_TOKEN=… honed 7777
+```
+
+At start, `honed` prints the names it answers to. A request for any other name gets this:
+
+```
+HTTP/1.1 403 Forbidden
+{"error":"Host not allowed: other.example. To reach honed by this name, add it to HONE_ALLOWED_HOSTS (comma-separated) and restart honed."}
+```
+
+The check reads only `Host`, never `X-Forwarded-Host`. A reverse proxy that rewrites `Host` to `127.0.0.1` needs no entry, and one that passes the client's `Host` through needs its public name listed. Tailscale Serve passes it through. Distributed workers and `hone --distributed` that reach a coordinator by name need that name in the coordinator's `HONE_ALLOWED_HOSTS`.
 
 ## Tunnel Support for Remote Access
 
 `honed` has no tunnel options (there is no `--enable-tunnel` or `--tunnel-provider`), and the `hone` CLI can't connect to a daemon, local or remote. Two things exist:
 
 - `POST /tunnel` with `{"local_port": 7777}` (plus `GET` and `DELETE`; the web UI's settings drawer uses them) starts a `bore` tunnel to `bore.pub` when the `bore` CLI is on the daemon's `PATH`, and returns its plain-HTTP `http://bore.pub:<port>` URL. Without `bore` it returns a placeholder URL that doesn't work.
-- Any tunnel you run yourself, for example `ngrok http 7777` next to `HONE_AUTH_TOKEN=… honed 7777`.
+- Any tunnel you run yourself, for example `ngrok http 7777 --host-header=rewrite` next to `HONE_AUTH_TOKEN=… honed 7777`. Without `--host-header=rewrite`, ngrok passes on its public name, so list that name in `HONE_ALLOWED_HOSTS` (see [Host Names](#host-names)).
 
 Clients then use the public URL from the desktop app (URL and token) or the HTTP API (`Authorization: Bearer <token>`).
 
 > [!WARNING]
-> A bore tunnel is public, plain HTTP. Never open one to a daemon without `HONE_AUTH_TOKEN`: anyone could run the agent. With a token, the token is sent unencrypted, so prefer an HTTPS tunnel (ngrok) or `ssh -L`. The web UI's tunnel button always tunnels port 3117, and because the web UI sends no token it only works on a daemon without one, so don't use the web UI's tunnel button.
+> A bore tunnel is public, plain HTTP. Never open one to a daemon without `HONE_AUTH_TOKEN`: anyone could run the agent. With a token, the token is sent unencrypted, so prefer an HTTPS tunnel (ngrok) or `ssh -L`. The web UI's tunnel button always tunnels port 3117, whatever port `honed` listens on.
 
 ## Health Checks
 
@@ -401,7 +425,7 @@ Collaborators see each other's prompts and the agent's responses in real-time vi
 
 ## Daemon Configuration
 
-`honed` has no config-file option (there is no `--config`) and doesn't apply a `[server]` table. Its settings are the port argument and environment variables: `HONE_BIND`, `HONE_AUTH_TOKEN`, `HONE_SESSION_DB` and the others in [Environment variables](../configuration.md#environment-variables) (`honed --help` lists only some of them). From the `~/.config/hone/config.toml` of the user it runs as, it reads `[pricing]`. `POST /run` always uses the Anthropic API with the daemon's `ANTHROPIC_API_KEY`.
+`honed` has no config-file option (there is no `--config`) and doesn't apply a `[server]` table. Its settings are the port argument and environment variables: `HONE_BIND`, `HONE_AUTH_TOKEN`, `HONE_ALLOWED_HOSTS`, `HONE_SESSION_DB` and the others in [Environment variables](../configuration.md#environment-variables) (`honed --help` lists only some of them). From the `~/.config/hone/config.toml` of the user it runs as, it reads `[pricing]`, `default_model` and `[providers.*]` (see [which model `honed` runs](../configuration.md#honed-models)).
 
 ```bash
 export ANTHROPIC_API_KEY="sk-ant-..."

@@ -325,7 +325,7 @@ sequenceDiagram
 | Web UI | `make webui`, rebuild `honed`, then open `http://127.0.0.1:3117/ui` |
 | Web UI development | `make webui-dev`: Vite dev server with hot reload at `http://127.0.0.1:5174`, proxying to `honed` on `:3117` |
 | Desktop app (Tauri 2) | `cargo run -p hone-desktop` with `honed` on `PATH`; it can supervise its own `honed` or connect to a remote one. Linux packages, `cargo tauri dev` / `cargo tauri build`: [apps/hone-desktop/README.md](../apps/hone-desktop/README.md) |
-| Distributed orchestration | Every command needs the same token: coordinator `HONE_AUTH_TOKEN=… HONE_DISTRIBUTED_DB=queue.db honed`, workers `HONE_AUTH_TOKEN=… HONE_WORKER_COORDINATOR=http://host:3117 honed`, client `HONE_AUTH_TOKEN=… hone --orchestrate --distributed http://host:3117 "…"` |
+| Distributed orchestration | Every command needs the same token: coordinator `HONE_AUTH_TOKEN=… HONE_DISTRIBUTED_DB=queue.db honed`, workers `HONE_AUTH_TOKEN=… HONE_WORKER_COORDINATOR=http://host:3117 honed`, client `HONE_AUTH_TOKEN=… hone --orchestrate --distributed http://host:3117 "…"`. A coordinator reached by name, like `host` here, also needs `HONE_ALLOWED_HOSTS=host` |
 | API reference | `GET /openapi.json` (generated from the code); [HTTP API](api/http-api.md) and [SSE events](api/sse-events.md) (written earlier; may be out of date) |
 
 Daemon variables are listed in [Configuration](configuration.md#environment-variables).

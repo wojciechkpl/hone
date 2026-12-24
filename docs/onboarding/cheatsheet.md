@@ -186,7 +186,7 @@ HONE_BIND=127.0.0.1 honed                         # loopback, no token
 HONE_AUTH_TOKEN=secret honed 3117                 # any interface, token required
 curl http://127.0.0.1:3117/health
 open http://127.0.0.1:3117/ui                     # after `make webui` and a rebuild
-HONE_AUTH_TOKEN=secret HONE_DISTRIBUTED_DB=queue.db honed               # coordinator
+HONE_AUTH_TOKEN=secret HONE_DISTRIBUTED_DB=queue.db HONE_ALLOWED_HOSTS=host honed   # coordinator, reached as host
 HONE_AUTH_TOKEN=secret HONE_WORKER_COORDINATOR=http://host:3117 honed   # worker
 HONE_AUTH_TOKEN=secret hone --orchestrate --distributed http://host:3117 "…"
 ```

@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Security: `honed` answers only to host names it knows
+
+- **Before:** `honed` didn't check the `Host` header, and on a loopback bind it needed no token. A web page open in a browser on the same computer could switch its domain to `127.0.0.1` (DNS rebinding), and the browser then let it send requests to `honed` as if they were its own, including `POST /run` with shell tools.
+- **Now:**
+  - Every route, `/health` and `/ui` included, answers only when `Host` is `localhost`, a name ending in `.localhost`, an IP address, or a name in the new `HONE_ALLOWED_HOSTS`. Any other host gets 403 `Host not allowed: <name>`, before the token is checked.
+  - `HONE_ALLOWED_HOSTS` is comma-separated. `*.example.com` allows its subdomains, and `*` turns the check off, with a warning. An entry with a scheme, port or path stops `honed` at start (exit 2).
+  - `honed` adds `HONE_BIND` when it is a name, and `bore.pub` when the `bore` CLI is installed. At start it prints the names it answers to.
+  - A request with no `Host` (HTTP/1.0 clients) still passes. `X-Forwarded-Host` is ignored.
+- **What to do:** if anything reaches `honed` by a name other than `localhost` or an IP address, list that name in `HONE_ALLOWED_HOSTS`. That covers Tailscale Serve (`<host>.<tailnet>.ts.net`, see [Hone on Your Phone](docs/tutorials/hone-on-your-phone.md)), a LAN name, a reverse proxy or an ngrok tunnel that passes `Host` through (for ngrok, `--host-header=rewrite` avoids the entry), and a distributed coordinator reached by name. Keep setting `HONE_AUTH_TOKEN` too.
+
 ### Changed: `honed` runs the model from your `config.toml`
 
 - **Before:** `honed` ran every turn on an Anthropic model with `ANTHROPIC_API_KEY`, and refused any other model id with HTTP 400. A `default_model` or `[providers.*]` in `~/.config/hone/config.toml` was ignored. So a turn that ran on Ollama in the terminal failed in the web UI, the desktop app or on a phone.
