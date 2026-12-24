@@ -193,6 +193,18 @@ One hash chain per task (`hone-provenance`), with these entries:
 - **Comparing agents:** *Retry with another agent* starts from the same start commit, so two
   receipts for the same request can be compared side by side. This ties the app back to the
   measurement work.
+- **Lessons from the CLI's audit log (2026-12-24).** `honed` writes no audit log today: it
+  sets `egress_log: None` in all three places. The CLI's `--audit` log (`EgressLog`,
+  `.hone/audit.jsonl`) has three defects that P3 must not repeat:
+  - a write that fails partway leaves the written entries queued, so the next write duplicates
+    them;
+  - it writes the file with blocking calls in async code while holding the lock;
+  - its queue has no limit when writes keep failing.
+
+  For P3:
+  - mark an entry as written only once it is stored;
+  - write off the async threads;
+  - when storage fails, report it on the receipt instead of dropping entries.
 
 ### 5.4 Local model setup
 
