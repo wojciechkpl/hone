@@ -1,6 +1,6 @@
 # Language server trust: spec
 
-Status: spec written 2026-12-25. It follows the project MCP trust fix (`docs/plans/project-mcp-trust-spec.md`, PR #148), whose review found this gap.
+Status: implemented, 2026-12-25 (three review rounds). It follows the project MCP trust fix (`docs/plans/project-mcp-trust-spec.md`, PR #148), whose review found this gap.
 
 ## Problem
 
@@ -30,18 +30,20 @@ flowchart TD
   L -->|no| M["no server; LSP tools give empty results (as today)"]
   L -->|yes| T{"F, or a folder above F, in [mcp] trusted_projects<br/>of the user config.toml?"}
   T -->|yes| R["start the server (as today)"]
-  T -->|no| N["start nothing<br/>LSP tools answer with an error naming the reason"]
-  N --> P{"server command found on PATH?"}
-  P -->|yes| W["one warning line: not trusted, how to trust"]
-  P -->|no| Q["no warning"]
+  T -->|no| P{"server command found on PATH?"}
+  P -->|yes| W["start nothing; one warning line: not trusted, how to trust<br/>LSP tools answer with an error naming the reason"]
+  P -->|no| Q["start nothing; no warning<br/>LSP tools give empty results (as today)"]
 ```
 
 ## Decisions
 
 - **D1. Reuse `[mcp] trusted_projects`.** It is the one trust list there is. It is read from the user `config.toml` only, with `~` expanded, so a project's own `.hone/config.toml` can't trust itself. The key's name is historical. A general trust table can come later, together with `.hone/hooks.toml` (see "Out of scope").
-- **D2. In an untrusted folder, the tools stay registered but answer with an error.** Empty results would read as "no errors in this file". The error names the folder and how to trust it, so the model can tell the user.
-- **D3. Warn only when a server would have started.** The warning appears only when the server's command is found on `PATH`. Someone without `rust-analyzer` installed sees nothing new.
-- **D4. A missing server binary is unchanged.** As today, `hone` falls back to `MockLspBridge`, which gives empty results.
+- **D2. When the gate stops a server, the tools stay registered but answer with an error.** Empty results would read as "no errors in this file". The error names the folder and how to trust it, so the model can tell the user.
+- **D3. Change only what would have started.** The warning and the error both apply only when the server's command is found on `PATH`.
+- **D4. A missing server binary is unchanged, trusted or not.** Without the command on `PATH`, `hone` uses `MockLspBridge`, which gives empty results, as today.
+  - Someone without `rust-analyzer` sees nothing new.
+  - The model isn't told to trust a folder when trusting it would change nothing.
+  - Benchmark containers, which have no language server, behave as before. (Review fix, 2026-12-25.)
 
 ## Contract
 
@@ -59,22 +61,36 @@ flowchart TD
 - `pub struct UnavailableLspBridge` with `pub fn new(reason: impl Into<String>) -> Self`, implementing `LspBridge`:
   - `diagnostics`, `hover` and `code_actions` each return `Err(ToolError::Other(..))`, with a message that contains `reason`;
   - it starts no process.
-- Re-export all three from `hone_tools::lsp` and from the crate root, next to `MockLspBridge`.
+- `pub fn find_server(language: Language, path_var: Option<&std::ffi::OsStr>, rustup_home: Option<&std::path::Path>) -> Option<std::path::PathBuf>` (review fix, round 2): the server path, only when the server could really start.
+  - It is `find_on_path(server_command(language)?, path_var)`, with one exception: rustup's proxy.
+  - rustup puts a `rust-analyzer` proxy in `~/.cargo/bin` even when the rust-analyzer component isn't installed. A found `rust-analyzer` is a proxy when either:
+    - its canonical path's file name is `rustup` (a symlink);
+    - or, on unix, it is the same file (same device and inode) as a `rustup` in the same folder (a hard link).
+  - A proxy counts only when some `<rustup_home>/toolchains/*/bin/rust-analyzer` is an executable regular file. With `rustup_home` `None`, a proxy never counts.
+  - Nothing is run to decide. Running the proxy would let the repository's `rust-toolchain.toml`, which may name a toolchain by path, choose the binary.
+  - Other languages are plain `find_on_path`.
+- Re-export all four from `hone_tools::lsp` and from the crate root, next to `MockLspBridge`.
 
 ### 2. `hone` start-up (`bins/hone/src/main.rs`)
 
 `detect_lsp_bridge` takes the trusted list (`eff.mcp_trusted_projects`) and decides as follows:
 1. **No language detected:** `MockLspBridge`, with no trust check. Nothing is canonicalized, so a trusted entry on an unreachable mount can't stall a start.
 2. **Trusted folder:** `hone_config::project_is_trusted(&current_dir, trusted)` is true. Behaviour is as today: start the server, and fall back to the mock if that fails.
-3. **Untrusted folder:**
-   - start nothing, and use `UnavailableLspBridge` with the reason `language server not started: <folder> is not trusted; add it to [mcp] trusted_projects in the user config.toml`;
-   - when `find_on_path(server_command(lang), PATH)` finds the command, print one line to stderr: `hone: warning: not starting <command>: this folder is not trusted; add <folder> to [mcp] trusted_projects in the user config.toml to turn on language-server tools`;
+3. **Untrusted folder, server found:** `find_server(lang, PATH, rustup_home)` finds it. `rustup_home` is `RUSTUP_HOME` when set and absolute, else `$HOME/.rustup`, else `None`.
+   - Start nothing, and use `UnavailableLspBridge` with the reason `language server not started: <folder> is not trusted; add it to [mcp] trusted_projects in the user config.toml`.
+   - Print one line to stderr: `hone: warning: not starting <command>: this folder is not trusted; add <folder> to [mcp] trusted_projects in the user config.toml to turn on language-server tools`.
    - `<folder>` is the canonical working folder.
+4. **Untrusted folder, server not found:** this includes a rustup proxy with no rust-analyzer component. Start nothing, print nothing, and use `MockLspBridge`, as today.
 
 The TUI and the one-shot paths share this start, so both are covered. The TUI doesn't show stderr; that is the same open follow-up as for the MCP warning.
 
 ### 3. Tests
 
+- **`hone-tools`, in process (`find_server`, review fix round 2):**
+  - a non-Rust language is the same as `find_on_path`;
+  - a plain `rust-analyzer` is found;
+  - a symlink to a file named `rustup`, and a hard link to a `rustup` in the same folder, are found only when a toolchain under `rustup_home` has `bin/rust-analyzer`;
+  - with `rustup_home` `None`, a proxy is not found.
 - **`hone-tools`, in process:**
   - `server_command` for every language;
   - `find_on_path`: order, an executable file versus a non-executable one, a directory with the command's name, empty and relative entries skipped, `None`;
@@ -84,16 +100,20 @@ The TUI and the one-shot paths share this start, so both are covered. The TUI do
   - **Untrusted Rust folder, fake on `PATH`:** no marker, and exactly one warning line naming `rust-analyzer`, the folder and `[mcp] trusted_projects`.
   - **Trusted folder:** started for an exact entry, for a folder below a trusted one, and for a `~` entry. No warning.
   - **Untrusted folder, no server on `PATH`:** no marker and no warning.
+  - **Untrusted folder, only a rustup proxy** (`rust-analyzer` linked to a fake `rustup`, `RUSTUP_HOME` with no component): no marker, no warning, and the model gets the mock's empty result. With the component present, the warning appears.
   - **No manifest:** no marker and no warning.
   - **A project `.hone/config.toml` listing its own folder:** still untrusted.
   - **Untrusted `package.json`, `go.mod` and `pyproject.toml` folders:** no marker for `typescript-language-server`, `gopls` or `pyright-langserver`.
+  - **What the model gets** (review fix, 2026-12-25). A fake model server asks for `lsp_diagnostics`, and the test reads the tool result in the next request:
+    - in an untrusted folder with the command on `PATH`, the result is an error containing the reason;
+    - in an untrusted folder without it, the result is the mock's empty result, with no error and no mention of trust.
   - Existing tests that need a real language server, if any, trust their folder.
 
 ### 4. Docs
 
 - `CHANGELOG.md` gets a Security entry. Users of the LSP tools in their own repos must add those folders to `[mcp] trusted_projects`.
 - `docs/configuration.md`: the `trusted_projects` row says it also gates language servers.
-- `docs/tutorials/security.md`: the paragraph saying the fix "covers MCP servers only" now covers language servers too.
+- `docs/tutorials/security.md`: the paragraph saying the fix "covers MCP servers only" now covers language servers too. It also says to trust the repository root, not a subfolder. A language server reads above the folder it starts in: Cargo uses the workspace root and every parent `.cargo/config.toml`, and Node looks in parent `node_modules`. (Review fix.)
 - `README.md` What's new gets one line.
 
 ## Out of scope

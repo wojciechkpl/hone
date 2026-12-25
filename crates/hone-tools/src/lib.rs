@@ -30,7 +30,7 @@ pub use git::{
 pub use lsp::{
     AutoFixLoop, AutoFixResult, CodeAction, Diagnostic, DiagnosticSeverity, Language, LspBridge,
     LspCodeActionTool, LspDiagnosticsTool, LspHoverTool, MockLspBridge, StdioLspBridge,
-    detect_language,
+    UnavailableLspBridge, detect_language, find_on_path, find_server, server_command,
 };
 pub use registry::{ToolRegistry, ToolRegistryBuilder};
 pub use screen::{ComputerControlTool, ScreenCaptureTool};
