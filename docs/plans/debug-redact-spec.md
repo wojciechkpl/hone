@@ -1,6 +1,6 @@
 # Debug output hides secrets
 
-Status: draft, 2026-12-25 (review round 1 added the last two rules).
+Status: implemented, 2026-12-25 (two review rounds; round 1 added the last two rules).
 
 ## Problem
 
@@ -87,19 +87,20 @@ flowchart LR
   but not the secret.
 - **Where the tests go:**
   - `crates/hone-config/tests/debug_redact.rs`;
+  - `crates/hone-config/tests/mcp_parse_log.rs` for the MCP parse error;
   - `crates/hone-server/tests/debug_redact.rs`;
   - `apps/hone-desktop/src-tauri/tests/debug_redact.rs` for its public types;
   - the private types (6 and 8) only in their file's existing `#[cfg(test)]` module.
 
 ## Out of scope
 
-- MCP `args`: a token passed as a command-line argument stays visible.
+- MCP `args`: a token passed as a command-line argument stays visible in Debug.
 - Zeroizing memory, or a `secrecy`-style wrapper type that would change field types.
 - What still carries the real value, by design: `Serialize` sends honed tokens to the
   desktop webview (`list_daemons`) and to API bodies, including `TunnelConfig`'s JSON.
 - Credentials inside a URL (`http://user:pass@host` in `base_url` or a daemon `url`)
   stay visible in Debug.
-- `Config::from_toml_str` and `Config::load` put toml's message, which quotes the
+- `Config::from_toml_str`, `Config::load` and `Config::load_from_str` put toml's message, which quotes the
   source line, into their error. Only tests call them; the runtime loader
   (`ConfigLayer::from_toml`) already leaves the file's text out. Follow-up.
 - Types that don't derive `Debug` today and must not start to: `AnthropicProvider`,
