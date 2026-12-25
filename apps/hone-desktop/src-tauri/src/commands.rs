@@ -1738,4 +1738,36 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
         assert_eq!(starts(dir.path()), 1);
         assert!(alive(pid.trim()));
     }
+
+    // docs/plans/debug-redact-spec.md, type 8: ExternalDaemon's Debug hides the token.
+    #[test]
+    fn debug_of_an_external_daemon_hides_the_token_and_keeps_the_url() {
+        let secret = "tok-test-SECRET-1234";
+        let d = ExternalDaemon {
+            url: "http://mac.tailnet.ts.net:3117".to_owned(),
+            token: Some(secret.to_owned()),
+        };
+        for out in [format!("{d:?}"), format!("{d:#?}")] {
+            assert!(!out.contains(secret), "{out}");
+            assert!(out.contains("ExternalDaemon"), "{out}");
+            assert!(out.contains("token: Some(<redacted>)"), "{out}");
+            assert!(out.contains("http://mac.tailnet.ts.net:3117"), "{out}");
+        }
+        assert_eq!(
+            d.clone().token.as_deref(),
+            Some(secret),
+            "clone keeps the real value"
+        );
+    }
+
+    #[test]
+    fn debug_of_an_external_daemon_without_a_token_prints_none() {
+        let d = ExternalDaemon {
+            url: "http://x".to_owned(),
+            token: None,
+        };
+        let out = format!("{d:?}");
+        assert!(out.contains("token: None"), "{out}");
+        assert!(!out.contains("<redacted>"), "{out}");
+    }
 }
