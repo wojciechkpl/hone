@@ -188,6 +188,7 @@ Recent highlights. They are all in the `[Unreleased]` section of the [CHANGELOG]
   - Built-in rules: `HONE_POLICY_BUILTINS=1` adds 39 rules (`.env` files, `~/.ssh`, cloud and package credentials, …) and redacts secrets in tool output.
   - With no permission files, nothing changes. See the [permissions guide](docs/permissions-and-sandbox.md).
 - **Project MCP servers only in folders you trust.** A repository's `.hone/mcp.json` starts its servers only when its folder is in `[mcp] trusted_projects` in `~/.config/hone/config.toml`. Elsewhere Hone skips the file and says so, and your own `~/.config/hone/mcp.json` wins a name clash.
+- **Language servers only in folders you trust.** `rust-analyzer`, `pyright`, `typescript-language-server` and `gopls` run a repository's code, so Hone starts them only in folders listed in `[mcp] trusted_projects` too. Elsewhere, if the server is installed, Hone says so and the LSP tools say why they are off.
 - **Approvals on every turn.** The TUI asks before edits and commands on every turn, and `--step` asks before each call. In a complex prompt or a `/plan` Run, the specialist workers ask too. The approval menu names the worker, and "always" covers the rest of the session.
 
 ```toml

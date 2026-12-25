@@ -146,7 +146,14 @@ hone "Switch to feature branch"
 
 #### LSP Bridge
 
-Language server integration for code intelligence. Hone now supports real LSP servers via stdio JSON-RPC. The `StdioLspBridge` auto-spawns a language server based on project type.
+Language server integration for code intelligence. Hone talks to real LSP servers over stdio JSON-RPC. `StdioLspBridge` starts a language server based on the project type, but only in a folder listed, or below one listed, in `[mcp] trusted_projects` of `~/.config/hone/config.toml`:
+
+```toml
+[mcp]
+trusted_projects = ["~/work/my-project"]
+```
+
+A language server runs code from the repository; `rust-analyzer`, for one, builds its build scripts and procedural macros. In a folder that isn't listed, Hone starts none. If the server is installed, Hone prints a `hone: warning:` line at start, and the LSP tools answer with an error naming the folder. See [Security](security.md#project-mcp-servers).
 
 ```bash
 hone "What does this function do?"
@@ -173,7 +180,7 @@ hone "Fix the type error on line 42"
 - `lsp_hover(file: str, line: int, col: int)` — get hover information at a position
 - `lsp_code_actions(file: str, line: int)` — get available code actions
 
-If the language server binary is not installed, Hone falls back to `MockLspBridge` that returns empty results — the tools are still registered but inactive:
+In a trusted folder where the language server binary isn't installed, Hone falls back to `MockLspBridge`, which returns empty results. The tools are still registered but inactive:
 
 ```bash
 # If rust-analyzer not found:
@@ -196,6 +203,8 @@ npm install -g typescript-language-server typescript
 # Go
 go install golang.org/x/tools/gopls@latest
 ```
+
+rustup puts a `rust-analyzer` command in `~/.cargo/bin` even before the component is installed. Until `rustup component add rust-analyzer` has run, Hone treats Rust's language server as not installed: no warning in untrusted folders, and empty results.
 
 #### Semantic Index
 

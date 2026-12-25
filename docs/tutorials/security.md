@@ -238,7 +238,25 @@ trusted_projects = ["~/work/my-project"]
 - Paths are compared after resolving symlinks.
 - A folder below a listed one is trusted too. Listing `~` or `~/work` trusts every repository cloned under it, along with any submodule or vendored folder that has its own `.hone/mcp.json`. List project folders one by one.
 
-This covers MCP servers only. Hone also starts the project's language server when one is installed, for example `rust-analyzer` in a folder with a `Cargo.toml`, and by default `rust-analyzer` builds the repository's build scripts and procedural macros. Open a repository you don't trust in a container or VM.
+The same list gates the project's language server. Hone starts one only in a trusted folder:
+- `rust-analyzer` for a `Cargo.toml`;
+- `pyright-langserver` for a `pyproject.toml` or `requirements.txt`;
+- `typescript-language-server` for a `package.json`;
+- `gopls` for a `go.mod`.
+
+These servers run code from the repository. `rust-analyzer` builds its build scripts and procedural macros, and `typescript-language-server` prefers the TypeScript in its `node_modules`.
+
+In a folder that isn't listed, Hone starts no language server. If the server is installed, Hone prints a `hone: warning:` line at start, and the LSP tools answer with an error saying why.
+
+List the repository's root folder, not a folder inside it. A language server reads above the folder it starts in:
+- `rust-analyzer` builds the whole Cargo workspace, and Cargo reads every `.cargo/config.toml` above the folder;
+- Node looks in `node_modules` folders above it.
+
+So trusting `~/src/mono/crates/mine` runs the build scripts of all of `~/src/mono`.
+
+`honed`'s worker mode is different. It starts language servers for the languages listed in `HONE_WORKER_LSP_LANGS`, with no trust check, so set that only for repositories you trust.
+
+Trust covers what Hone starts by itself. The agent's own `shell` commands, such as `cargo build` or `npm test`, run the repository's code too. In a repository you don't trust, use the OS sandbox, or a container or VM.
 
 ## Server Mode (`honed`)
 
