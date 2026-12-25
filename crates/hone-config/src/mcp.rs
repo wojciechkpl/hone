@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 /// Configuration for a single MCP server.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct McpServerConfig {
     /// Executable to spawn.
     pub command: String,
@@ -26,6 +26,19 @@ pub struct McpServerConfig {
     /// `timeout_ms` and 60 s, so a first `npx` start can download its package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handshake_timeout_ms: Option<u64>,
+}
+
+impl std::fmt::Debug for McpServerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpServerConfig")
+            .field("command", &self.command)
+            .field("args", &self.args)
+            .field("env", &crate::redact::RedactedValues(&self.env))
+            .field("disabled", &self.disabled)
+            .field("timeout_ms", &self.timeout_ms)
+            .field("handshake_timeout_ms", &self.handshake_timeout_ms)
+            .finish()
+    }
 }
 
 impl McpServerConfig {

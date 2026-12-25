@@ -7,10 +7,19 @@ use utoipa::ToSchema;
 
 use crate::error::ServerError;
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct TunnelConfig {
     pub local_port: u16,
     pub auth_token: String,
+}
+
+impl std::fmt::Debug for TunnelConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TunnelConfig")
+            .field("local_port", &self.local_port)
+            .field("auth_token", &hone_config::redact::Redacted)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

@@ -106,7 +106,7 @@ pub struct BudgetConfig {
     pub session_limit_usd: Option<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServerConfig {
     #[serde(default = "ServerConfig::default_host")]
@@ -115,6 +115,16 @@ pub struct ServerConfig {
     pub port: u16,
     #[serde(default)]
     pub auth_token: Option<String>,
+}
+
+impl std::fmt::Debug for ServerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServerConfig")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("auth_token", &crate::redact::RedactedOpt(&self.auth_token))
+            .finish()
+    }
 }
 
 impl ServerConfig {
@@ -138,7 +148,7 @@ impl Default for ServerConfig {
 }
 
 /// The `[provider]` table `hone configure` writes.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct WizardProviderConfig {
     #[serde(default)]
@@ -149,6 +159,17 @@ pub struct WizardProviderConfig {
     pub model: Option<String>,
     #[serde(default)]
     pub base_url: Option<String>,
+}
+
+impl std::fmt::Debug for WizardProviderConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WizardProviderConfig")
+            .field("name", &self.name)
+            .field("api_key", &crate::redact::RedactedOpt(&self.api_key))
+            .field("model", &self.model)
+            .field("base_url", &self.base_url)
+            .finish()
+    }
 }
 
 // ── Config ────────────────────────────────────────────────────────────────────

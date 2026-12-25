@@ -731,7 +731,6 @@ async fn shutdown_signal(mut signals: Signals) {
 }
 
 /// Successful gate evaluation.
-#[derive(Debug)]
 struct AuthGateOk {
     /// Normalised token: `None` if absent, empty, or whitespace-only.
     /// Otherwise the trimmed token (whitespace stripped, never empty).
@@ -739,6 +738,18 @@ struct AuthGateOk {
     /// True iff the daemon is starting without a token (loopback or
     /// HONE_ALLOW_UNAUTH=1).  Caller should emit a runtime warning.
     warn_unauth: bool,
+}
+
+impl std::fmt::Debug for AuthGateOk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthGateOk")
+            .field(
+                "normalized_token",
+                &hone_config::redact::RedactedOpt(&self.normalized_token),
+            )
+            .field("warn_unauth", &self.warn_unauth)
+            .finish()
+    }
 }
 
 /// Gate refusal — startup must not proceed.

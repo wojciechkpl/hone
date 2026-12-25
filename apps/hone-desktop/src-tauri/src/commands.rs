@@ -19,10 +19,19 @@ pub struct DaemonState {
     pub(crate) external: Mutex<Option<ExternalDaemon>>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct ExternalDaemon {
     pub url: String,
     pub token: Option<String>,
+}
+
+impl std::fmt::Debug for ExternalDaemon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExternalDaemon")
+            .field("url", &self.url)
+            .field("token", &crate::redact::RedactedOpt(&self.token))
+            .finish()
+    }
 }
 
 impl DaemonState {

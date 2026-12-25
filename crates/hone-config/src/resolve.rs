@@ -136,7 +136,7 @@ pub struct ModelChoice {
     pub source: ModelSource,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ProviderSettings {
     /// The resolved key (`None` = none available).
     pub api_key: Option<String>,
@@ -145,6 +145,17 @@ pub struct ProviderSettings {
     pub base_url: Option<String>,
     /// The model used when auto-detection picks this provider.
     pub default_model: String,
+}
+
+impl std::fmt::Debug for ProviderSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProviderSettings")
+            .field("api_key", &crate::redact::RedactedOpt(&self.api_key))
+            .field("api_key_env", &self.api_key_env)
+            .field("base_url", &self.base_url)
+            .field("default_model", &self.default_model)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
