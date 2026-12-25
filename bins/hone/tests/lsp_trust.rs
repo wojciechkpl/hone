@@ -414,3 +414,327 @@ fn test_project_config_listing_its_own_folder_should_stay_untrusted() {
         "{stderr}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// What the model gets (review fix): a fake OpenAI-compatible server asks for
+// `lsp_diagnostics`, then answers; the test reads the tool message in the second request.
+// ---------------------------------------------------------------------------
+
+mod model_view {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    /// Scripted OpenAI-compatible chat server: request 0 gets a tool call, later ones a text.
+    pub struct Mock {
+        pub url: String,
+        pub seen: Arc<Mutex<Vec<serde_json::Value>>>,
+    }
+
+    fn sse(v: serde_json::Value) -> String {
+        format!("data: {v}\n\n")
+    }
+
+    fn tool_call_body(file: &str) -> String {
+        let args = serde_json::json!({ "file": file }).to_string();
+        let first = sse(
+            serde_json::json!({"choices":[{"index":0,"delta":{"tool_calls":[
+            {"index":0,"id":"call_lsp_1","type":"function",
+             "function":{"name":"lsp_diagnostics","arguments":args}}]},"finish_reason":null}]}),
+        );
+        let fin = sse(serde_json::json!({"choices":[{"index":0,"delta":{},
+            "finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}));
+        format!("{first}{fin}data: [DONE]\n\n")
+    }
+
+    fn answer_body() -> String {
+        let text = sse(serde_json::json!({"choices":[{"index":0,
+            "delta":{"content":"all done"},"finish_reason":null}]}));
+        let fin = sse(serde_json::json!({"choices":[{"index":0,"delta":{},
+            "finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}));
+        format!("{text}{fin}data: [DONE]\n\n")
+    }
+
+    impl Mock {
+        pub fn start(file: &'static str) -> Mock {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let seen: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
+            let s = Arc::clone(&seen);
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { continue };
+                    let s = Arc::clone(&s);
+                    std::thread::spawn(move || {
+                        stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
+                        let mut buf = Vec::new();
+                        let mut chunk = [0u8; 4096];
+                        let header_end = loop {
+                            match stream.read(&mut chunk) {
+                                Ok(0) | Err(_) => return,
+                                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                            }
+                            if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break p + 4;
+                            }
+                        };
+                        let head = String::from_utf8_lossy(&buf[..header_end]).to_lowercase();
+                        let len = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        while buf.len() < header_end + len {
+                            match stream.read(&mut chunk) {
+                                Ok(0) | Err(_) => break,
+                                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                            }
+                        }
+                        let body: serde_json::Value =
+                            serde_json::from_slice(&buf[header_end..]).unwrap_or_default();
+                        // A turn that already carries a tool message gets the final answer.
+                        let has_tool = body["messages"]
+                            .as_array()
+                            .is_some_and(|m| m.iter().any(|x| x["role"] == "tool"));
+                        s.lock().unwrap().push(body);
+                        let payload = if has_tool {
+                            answer_body()
+                        } else {
+                            tool_call_body(file)
+                        };
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{payload}",
+                            payload.len()
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                        let _ = stream.flush();
+                    });
+                }
+            });
+            Mock { url, seen }
+        }
+
+        /// The content of the tool message for the `lsp_diagnostics` call, as the model got it.
+        pub fn tool_content(&self) -> Option<String> {
+            let seen = self.seen.lock().unwrap();
+            seen.iter().find_map(|body| {
+                body["messages"].as_array()?.iter().find_map(|m| {
+                    (m["role"] == "tool").then(|| match &m["content"] {
+                        serde_json::Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    })
+                })
+            })
+        }
+    }
+}
+
+impl Env {
+    /// User config pointing the dummy OpenAI provider at `base_url`, plus `extra`.
+    fn user_config_for(&self, base_url: &str, extra: &str) {
+        write(
+            &self.home.join(".config/hone/config.toml"),
+            &format!(
+                "default_model = \"openai:dummy-model\"\n[providers.openai]\nbase_url = \"{base_url}\"\napi_key_env = \"HONE_TEST_PROVIDER_VAR\"\n{extra}"
+            ),
+        );
+    }
+
+    /// A one-shot run that really calls the (fake) model.
+    fn run_model(&self, with_fakes: bool) -> (Output, Duration) {
+        self.run_model_env(with_fakes, &[])
+    }
+
+    /// Like `run_model`, with extra environment variables (the harness uses `env_clear`).
+    fn run_model_env(&self, with_fakes: bool, extra: &[(&str, &Path)]) -> (Output, Duration) {
+        let path = if with_fakes {
+            format!("{}:/usr/bin:/bin", self.bin.display())
+        } else {
+            "/usr/bin:/bin".to_owned()
+        };
+        let start = Instant::now();
+        let child = Command::new(env!("CARGO_BIN_EXE_hone"))
+            .env_clear()
+            .env("HOME", &self.home)
+            .env("PATH", path)
+            .env("HONE_TEST_PROVIDER_VAR", "placeholder-value")
+            .env("HONE_DISABLE_PERSISTENT_STORES", "1")
+            .envs(extra.iter().map(|(k, v)| (*k, *v)))
+            .current_dir(&self.wd)
+            .args(["--no-clarify", "--no-inject", "check src/main.rs"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn hone");
+        let pid = child.id();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(child.wait_with_output());
+        });
+        match rx.recv_timeout(Duration::from_secs(60)) {
+            Ok(Ok(o)) => (o, start.elapsed()),
+            _ => {
+                let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+                panic!("hone timed out");
+            }
+        }
+    }
+
+    /// A Rust project with `src/main.rs` and one fake server per language on PATH.
+    fn rust_project_with_model(&self, extra_config: &str) -> model_view::Mock {
+        let mock = model_view::Mock::start("src/main.rs");
+        self.user_config_for(&mock.url, extra_config);
+        self.manifest(&self.wd, "Cargo.toml");
+        write(&self.wd.join("src/main.rs"), "fn main() {}\n");
+        self.install_all_fakes();
+        mock
+    }
+}
+
+fn tool_content_or_dump(mock: &model_view::Mock, out: &Output) -> String {
+    mock.tool_content().unwrap_or_else(|| {
+        panic!(
+            "the model never received a tool result.\nrequests: {:?}\nstdout: {}\nstderr: {}",
+            mock.seen.lock().unwrap(),
+            text(&out.stdout),
+            text(&out.stderr)
+        )
+    })
+}
+
+#[test]
+fn test_untrusted_folder_with_the_server_on_path_gives_the_model_an_error_with_the_reason() {
+    let e = Env::new();
+    let mock = e.rust_project_with_model("");
+
+    let (out, _) = e.run_model(true);
+    let content = tool_content_or_dump(&mock, &out);
+
+    assert!(content.contains("language server not started"), "{content}");
+    assert!(content.contains("is not trusted"), "{content}");
+    e.assert_no_marker("rust-analyzer", &text(&out.stderr));
+}
+
+#[test]
+fn test_untrusted_folder_without_the_server_on_path_gives_the_model_the_mocks_empty_result() {
+    if real_server_on_base_path("rust-analyzer") {
+        eprintln!("skipped: a real rust-analyzer is in /usr/bin or /bin");
+        return;
+    }
+    let e = Env::new();
+    let mock = e.rust_project_with_model("");
+
+    // The fakes exist but their folder is not on PATH, so no server could have started.
+    let (out, _) = e.run_model(false);
+    let content = tool_content_or_dump(&mock, &out);
+
+    assert!(!content.contains("not trusted"), "{content}");
+    assert!(
+        !content.contains("language server not started"),
+        "{content}"
+    );
+    assert!(!content.to_lowercase().contains("error"), "{content}");
+    assert!(
+        lsp_warnings(&text(&out.stderr)).is_empty(),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn test_trusted_folder_whose_server_fails_the_handshake_gives_the_model_the_mocks_empty_result() {
+    let e = Env::new();
+    let wd = e.wd.clone();
+    let mock = e.rust_project_with_model(&e.trust(&wd));
+
+    let (out, _) = e.run_model(true);
+    let content = tool_content_or_dump(&mock, &out);
+
+    e.wait_for_marker("rust-analyzer");
+    assert!(!content.contains("not trusted"), "{content}");
+    assert!(
+        !content.contains("language server not started"),
+        "{content}"
+    );
+    assert!(!content.to_lowercase().contains("error"), "{content}");
+}
+
+// ---------------------------------------------------------------------------
+// rustup's proxy (review fix, round 2): a `rust-analyzer` that is a symlink to `rustup` only
+// counts when the toolchain really has the component. Nothing may be run to decide.
+// ---------------------------------------------------------------------------
+
+impl Env {
+    /// A Rust project, a fake `rustup` that writes `marker-rustup` when run, and a
+    /// `rust-analyzer` symlink to it as the only server on PATH. `RUSTUP_HOME` is a temp
+    /// dir whose one toolchain has `bin/rust-analyzer` only when `component` is true.
+    fn rustup_proxy_project(&self, component: bool) -> (model_view::Mock, PathBuf) {
+        let mock = model_view::Mock::start("src/main.rs");
+        self.user_config_for(&mock.url, "");
+        self.manifest(&self.wd, "Cargo.toml");
+        write(&self.wd.join("src/main.rs"), "fn main() {}\n");
+
+        let script = format!(
+            "#!/bin/sh\necho \"$0 $*\" > '{}'\nexit 0\n",
+            self.marker("rustup").display()
+        );
+        let rustup = self.bin.join("rustup");
+        std::fs::write(&rustup, script).unwrap();
+        std::fs::set_permissions(&rustup, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink(&rustup, self.bin.join("rust-analyzer")).unwrap();
+
+        let rustup_home = self.root.join("rustup-home");
+        let tc_bin = rustup_home.join("toolchains/stable-test/bin");
+        std::fs::create_dir_all(&tc_bin).unwrap();
+        if component {
+            let ra = tc_bin.join("rust-analyzer");
+            std::fs::write(&ra, "#!/bin/sh\nexit 0\n").unwrap();
+            std::fs::set_permissions(&ra, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        (mock, rustup_home)
+    }
+}
+
+#[test]
+fn test_rustup_proxy_without_the_component_should_not_warn_and_the_model_gets_the_mocks_result() {
+    let e = Env::new();
+    let (mock, rustup_home) = e.rustup_proxy_project(false);
+
+    let (out, _) = e.run_model_env(true, &[("RUSTUP_HOME", &rustup_home)]);
+    let stderr = text(&out.stderr);
+    let content = tool_content_or_dump(&mock, &out);
+
+    e.assert_no_marker("rustup", &stderr);
+    e.assert_no_marker("rust-analyzer", &stderr);
+    assert!(
+        lsp_warnings(&stderr).is_empty(),
+        "a proxy without the component is not a server: {stderr}"
+    );
+    assert!(!content.contains("not trusted"), "{content}");
+    assert!(
+        !content.contains("language server not started"),
+        "{content}"
+    );
+    assert!(!content.to_lowercase().contains("error"), "{content}");
+}
+
+#[test]
+fn test_rustup_proxy_with_the_component_should_warn_once_and_run_nothing() {
+    let e = Env::new();
+    let (mock, rustup_home) = e.rustup_proxy_project(true);
+
+    let (out, _) = e.run_model_env(true, &[("RUSTUP_HOME", &rustup_home)]);
+    let stderr = text(&out.stderr);
+    let content = tool_content_or_dump(&mock, &out);
+
+    e.assert_no_marker("rustup", &stderr);
+    assert_eq!(
+        lsp_warnings(&stderr),
+        vec![expected_warning("rust-analyzer", &e.wd)],
+        "{stderr}"
+    );
+    assert!(content.contains("language server not started"), "{content}");
+    assert!(content.contains("is not trusted"), "{content}");
+}

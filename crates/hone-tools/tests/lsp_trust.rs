@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! docs/plans/lsp-trust-spec.md, section 1 and the in-process part of section 3:
 //! `server_command`, `find_on_path` and `UnavailableLspBridge`.
 
@@ -11,7 +12,7 @@ use std::sync::Arc;
 use hone_sandbox::NullSandbox;
 use hone_tools::lsp::{
     Language, LspBridge, LspCodeActionTool, LspDiagnosticsTool, LspHoverTool, UnavailableLspBridge,
-    find_on_path, server_command,
+    find_on_path, find_server, server_command,
 };
 use hone_tools::{Tool, ToolContext, ToolError, ToolInput};
 use serde_json::json;
@@ -242,4 +243,246 @@ async fn lsp_tools_over_the_unavailable_bridge_return_an_error_containing_the_re
 fn unavailable_bridge_is_reexported_at_the_crate_root() {
     let _ = hone_tools::UnavailableLspBridge::new("x");
     let _ = hone_tools::find_on_path("x", None);
+}
+
+// ---------------------------------------------------------------------------
+// find_server (review fix, round 2): rustup's proxy only counts when the component exists
+// ---------------------------------------------------------------------------
+
+/// A bin folder holding a fake `rustup` and a `rust-analyzer` that is a symlink to it.
+fn proxy_symlink_dir() -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    make_file(d.path(), "rustup", 0o755);
+    std::os::unix::fs::symlink(d.path().join("rustup"), d.path().join("rust-analyzer")).unwrap();
+    d
+}
+
+/// Same, but `rust-analyzer` is a hard link to `rustup`.
+fn proxy_hardlink_dir() -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    make_file(d.path(), "rustup", 0o755);
+    std::fs::hard_link(d.path().join("rustup"), d.path().join("rust-analyzer")).unwrap();
+    d
+}
+
+/// A rustup home with one toolchain; `component` says whether (and how) it has
+/// `bin/rust-analyzer`: `None` = absent, `Some(mode)` = a regular file with that mode.
+fn rustup_home(component: Option<u32>) -> tempfile::TempDir {
+    let h = tempfile::tempdir().unwrap();
+    let bin = h.path().join("toolchains/stable-aarch64-apple-darwin/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    make_file(&bin, "rustc", 0o755);
+    if let Some(mode) = component {
+        make_file(&bin, "rust-analyzer", mode);
+    }
+    h
+}
+
+#[test]
+fn find_server_for_other_languages_is_find_on_path() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    make_file(a.path(), "gopls", 0o644);
+    make_file(b.path(), "gopls", 0o755);
+    make_file(b.path(), "typescript-language-server", 0o755);
+    let path = path_of(&[a.path(), b.path()]);
+    for lang in [
+        Language::Go,
+        Language::TypeScript,
+        Language::JavaScript,
+        Language::Python,
+    ] {
+        let cmd = server_command(lang).unwrap();
+        assert_eq!(
+            find_server(lang, Some(&path), None),
+            find_on_path(cmd, Some(&path)),
+            "{lang:?}"
+        );
+    }
+    assert_eq!(
+        find_server(Language::Go, Some(&path), None),
+        Some(b.path().join("gopls"))
+    );
+    assert_eq!(find_server(Language::Go, None, None), None);
+}
+
+#[test]
+fn find_server_for_a_language_without_a_server_is_none() {
+    let a = tempfile::tempdir().unwrap();
+    make_file(a.path(), "gopls", 0o755);
+    assert_eq!(
+        find_server(Language::Unknown, Some(&path_of(&[a.path()])), None),
+        None
+    );
+    assert_eq!(
+        find_server(Language::Java, Some(&path_of(&[a.path()])), None),
+        None
+    );
+}
+
+#[test]
+fn find_server_finds_a_plain_rust_analyzer_whatever_rustup_home_is() {
+    let a = tempfile::tempdir().unwrap();
+    let ra = make_file(a.path(), "rust-analyzer", 0o755);
+    let path = path_of(&[a.path()]);
+    assert_eq!(
+        find_server(Language::Rust, Some(&path), None),
+        Some(ra.clone())
+    );
+    let empty_home = rustup_home(None);
+    assert_eq!(
+        find_server(Language::Rust, Some(&path), Some(empty_home.path())),
+        Some(ra)
+    );
+}
+
+#[test]
+fn find_server_ignores_a_neighbouring_rustup_that_is_a_different_file() {
+    let a = tempfile::tempdir().unwrap();
+    make_file(a.path(), "rustup", 0o755);
+    let ra = make_file(a.path(), "rust-analyzer", 0o755);
+    assert_eq!(
+        find_server(Language::Rust, Some(&path_of(&[a.path()])), None),
+        Some(ra)
+    );
+}
+
+#[test]
+fn find_server_ignores_a_symlink_to_a_file_not_named_rustup() {
+    let a = tempfile::tempdir().unwrap();
+    make_file(a.path(), "real-ra", 0o755);
+    std::os::unix::fs::symlink(a.path().join("real-ra"), a.path().join("rust-analyzer")).unwrap();
+    assert_eq!(
+        find_server(Language::Rust, Some(&path_of(&[a.path()])), None),
+        Some(a.path().join("rust-analyzer"))
+    );
+}
+
+#[test]
+fn find_server_finds_a_symlink_proxy_only_when_a_toolchain_has_the_component() {
+    let bin = proxy_symlink_dir();
+    let path = path_of(&[bin.path()]);
+    let with = rustup_home(Some(0o755));
+    assert_eq!(
+        find_server(Language::Rust, Some(&path), Some(with.path())),
+        Some(bin.path().join("rust-analyzer"))
+    );
+    let without = rustup_home(None);
+    assert_eq!(
+        find_server(Language::Rust, Some(&path), Some(without.path())),
+        None
+    );
+}
+
+#[test]
+fn find_server_finds_a_hard_link_proxy_only_when_a_toolchain_has_the_component() {
+    let bin = proxy_hardlink_dir();
+    let path = path_of(&[bin.path()]);
+    let with = rustup_home(Some(0o755));
+    assert_eq!(
+        find_server(Language::Rust, Some(&path), Some(with.path())),
+        Some(bin.path().join("rust-analyzer"))
+    );
+    let without = rustup_home(None);
+    assert_eq!(
+        find_server(Language::Rust, Some(&path), Some(without.path())),
+        None
+    );
+}
+
+#[test]
+fn find_server_never_counts_a_proxy_without_a_rustup_home() {
+    for bin in [proxy_symlink_dir(), proxy_hardlink_dir()] {
+        assert_eq!(
+            find_server(Language::Rust, Some(&path_of(&[bin.path()])), None),
+            None
+        );
+    }
+}
+
+#[test]
+fn find_server_does_not_count_a_non_executable_toolchain_rust_analyzer() {
+    let bin = proxy_symlink_dir();
+    let path = path_of(&[bin.path()]);
+    let home = rustup_home(Some(0o644));
+    assert_eq!(
+        find_server(Language::Rust, Some(&path), Some(home.path())),
+        None
+    );
+}
+
+#[test]
+fn find_server_does_not_count_a_directory_named_rust_analyzer_in_a_toolchain() {
+    let bin = proxy_symlink_dir();
+    let home = rustup_home(None);
+    std::fs::create_dir_all(
+        home.path()
+            .join("toolchains/stable-aarch64-apple-darwin/bin/rust-analyzer"),
+    )
+    .unwrap();
+    assert_eq!(
+        find_server(
+            Language::Rust,
+            Some(&path_of(&[bin.path()])),
+            Some(home.path())
+        ),
+        None
+    );
+}
+
+#[test]
+fn find_server_counts_the_component_in_any_toolchain() {
+    let bin = proxy_symlink_dir();
+    let home = rustup_home(None);
+    let other = home.path().join("toolchains/nightly-2026-01-01/bin");
+    std::fs::create_dir_all(&other).unwrap();
+    make_file(&other, "rust-analyzer", 0o755);
+    assert_eq!(
+        find_server(
+            Language::Rust,
+            Some(&path_of(&[bin.path()])),
+            Some(home.path())
+        ),
+        Some(bin.path().join("rust-analyzer"))
+    );
+}
+
+#[test]
+fn find_server_without_a_path_or_a_toolchains_folder_is_none() {
+    assert_eq!(find_server(Language::Rust, None, None), None);
+    let bin = proxy_symlink_dir();
+    let empty = tempfile::tempdir().unwrap();
+    assert_eq!(
+        find_server(
+            Language::Rust,
+            Some(&path_of(&[bin.path()])),
+            Some(empty.path())
+        ),
+        None
+    );
+}
+
+#[test]
+fn find_server_runs_nothing_to_decide() {
+    // A proxy that would leave a marker if it were ever executed.
+    let bin = tempfile::tempdir().unwrap();
+    let marker = bin.path().join("ran");
+    let script = format!("#!/bin/sh\ntouch '{}'\n", marker.display());
+    let p = bin.path().join("rustup");
+    std::fs::write(&p, script).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink(&p, bin.path().join("rust-analyzer")).unwrap();
+    let home = rustup_home(Some(0o755));
+    let _ = find_server(
+        Language::Rust,
+        Some(&path_of(&[bin.path()])),
+        Some(home.path()),
+    );
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(!marker.exists());
+}
+
+#[test]
+fn find_server_is_reexported_at_the_crate_root() {
+    assert_eq!(hone_tools::find_server(Language::Rust, None, None), None);
 }
