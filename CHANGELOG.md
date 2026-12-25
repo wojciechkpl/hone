@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Security: language servers start only in folders you trust
+
+- **Before:** `hone` started the project's language server in any folder with a matching file:
+  - `rust-analyzer` for `Cargo.toml`;
+  - `pyright-langserver` for `pyproject.toml` or `requirements.txt`;
+  - `typescript-language-server` for `package.json`;
+  - `gopls` for `go.mod`.
+
+  These servers run code from the repository. `rust-analyzer` builds its build scripts and procedural macros, and `typescript-language-server` prefers the TypeScript in its `node_modules`. So running `hone` in a cloned repository ran that repository's code, whatever `[mcp] trusted_projects` said.
+- **Now:**
+  - `hone` starts a language server only when the folder, or a folder above it, is listed in `[mcp] trusted_projects` of the user `config.toml`. That is the list that already gates `.hone/mcp.json`.
+  - Elsewhere it starts nothing. If the server is installed:
+    - `hone` prints `hone: warning: not starting rust-analyzer: this folder is not trusted; add <folder> to [mcp] trusted_projects in the user config.toml to turn on language-server tools`;
+    - the `lsp_diagnostics`, `lsp_hover` and `lsp_code_actions` tools answer with an error that says the same thing, rather than empty results that would read as "no errors".
+  - If the server isn't installed, nothing changes: the tools give empty results, as before.
+  - A project `config.toml` still can't trust itself.
+- **What to do:** if you use the LSP tools in your own repositories, add their folders:
+
+  ```toml
+  [mcp]
+  trusted_projects = ["~/work/my-project"]
+  ```
+
+- `honed`'s worker mode starts language servers only for the languages you list in `HONE_WORKER_LSP_LANGS`, so it is unchanged. Set it only for repositories you trust.
+
 ### Security: `honed` answers only to host names it knows
 
 - **Before:** `honed` didn't check the `Host` header, and on a loopback bind it needed no token. A web page open in a browser on the same computer could switch its domain to `127.0.0.1` (DNS rebinding), and the browser then let it send requests to `honed` as if they were its own, including `POST /run` with shell tools.

@@ -103,11 +103,12 @@ For an MCP server, set `timeout_ms` for that server in `mcp.json` (default 10 00
 
 ### Tool returns `isError: true`
 
-Read the error payload — it's plain text. Three common causes:
+Read the error payload — it's plain text. Four common causes:
 
 1. **Path outside the working directory** — the file tools refuse any path that resolves outside the directory Hone runs in, and no setting changes that. Start Hone from a directory that contains the files. A permission rule can also refuse a path; the message names the rule.
 2. **Network refused** — the `shell` tool refuses network commands (`curl`, `wget`, `git fetch`, ...), and on macOS the sandbox gives shell commands no network. Neither can be changed. Use `web_fetch` for HTTP; `host` rules in `permissions.toml` apply to it (see [Permissions](../configuration.md#permissions)).
 3. **Schema validation** — the model passed args that don't match the tool's schema. Inspect with `RUST_LOG=hone_core::tool_registry=debug`.
+4. **`language server not started: <folder> is not trusted`** — an LSP tool in a folder that isn't listed in `[mcp] trusted_projects`. Hone starts language servers only in trusted folders, because they run the repository's code. Add the folder to that list in `~/.config/hone/config.toml` if you trust it. See [Security](security.md#project-mcp-servers).
 
 ### "tool result was never sent back"
 

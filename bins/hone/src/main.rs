@@ -872,12 +872,21 @@ fn detect_project_language() -> Language {
     }
 }
 
-/// Try to spawn a real LSP bridge for the project language.  Falls back to
-/// `MockLspBridge` when the language server binary is not installed, so tools
-/// are still registered but return empty results.
-async fn detect_lsp_bridge() -> Arc<dyn LspBridge> {
+/// Pick the language-server bridge for the working folder.
+///
+/// No manifest: the mock (no trust check). A trusted folder starts the real server, falling
+/// back to the mock when the binary is missing. An untrusted folder starts nothing. When
+/// `find_server` finds the server (it would have started; a rustup proxy counts only with the
+/// component installed), the LSP tools answer with an error naming the reason and one warning
+/// is printed; otherwise the mock bridge is used and nothing is printed, as before
+/// (`docs/plans/lsp-trust-spec.md`).
+async fn detect_lsp_bridge(trusted_projects: &[PathBuf]) -> Arc<dyn LspBridge> {
     let lang = detect_project_language();
-    if lang != Language::Unknown {
+    if lang == Language::Unknown {
+        return Arc::new(MockLspBridge::builder().build());
+    }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    if hone_config::project_is_trusted(&cwd, trusted_projects) {
         match StdioLspBridge::for_language(lang).await {
             Ok(bridge) => {
                 tracing::info!("LSP: spawned {:?} server", lang);
@@ -887,8 +896,31 @@ async fn detect_lsp_bridge() -> Arc<dyn LspBridge> {
                 tracing::warn!("LSP: failed to spawn {:?} server: {e} — using mock", lang);
             }
         }
+        return Arc::new(MockLspBridge::builder().build());
     }
-    Arc::new(MockLspBridge::builder().build())
+    // Untrusted: only a server that would really have started is refused (and warned about).
+    let rustup_home = std::env::var_os("RUSTUP_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".rustup")));
+    let found = hone_tools::server_command(lang).filter(|_| {
+        hone_tools::find_server(
+            lang,
+            std::env::var_os("PATH").as_deref(),
+            rustup_home.as_deref(),
+        )
+        .is_some()
+    });
+    let Some(command) = found else {
+        return Arc::new(MockLspBridge::builder().build());
+    };
+    let folder = std::fs::canonicalize(&cwd).unwrap_or(cwd).display().to_string();
+    eprintln!(
+        "hone: warning: not starting {command}: this folder is not trusted; add {folder} to [mcp] trusted_projects in the user config.toml to turn on language-server tools"
+    );
+    Arc::new(hone_tools::UnavailableLspBridge::new(format!(
+        "language server not started: {folder} is not trusted; add it to [mcp] trusted_projects in the user config.toml"
+    )))
 }
 
 /// Build a `ToolRegistry` with all available native tools plus the three LSP
@@ -3129,9 +3161,9 @@ async fn main() -> Result<()> {
         }
     }
 
-    // Try to spawn an LSP bridge for the project language (falls back to mock
-    // if the language server binary is not installed).
-    let lsp = detect_lsp_bridge().await;
+    // Start the project's language server, only in a folder listed in
+    // [mcp] trusted_projects (docs/plans/lsp-trust-spec.md).
+    let lsp = detect_lsp_bridge(&eff.mcp_trusted_projects).await;
 
     // Load MCP config (global + project), then spawn and handshake all enabled
     // MCP servers.  A broken MCP server is logged and skipped — it must never

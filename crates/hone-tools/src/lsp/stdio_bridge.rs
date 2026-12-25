@@ -433,19 +433,18 @@ impl StdioLspBridge {
     ///
     /// Returns an error if no known LSP server is available for the language.
     pub async fn for_language(language: super::detect::Language) -> Result<Self, ToolError> {
-        match language {
-            super::detect::Language::Rust => Self::spawn("rust-analyzer", &[]).await,
-            super::detect::Language::Python => {
-                Self::spawn("pyright-langserver", &["--stdio"]).await
-            }
-            super::detect::Language::TypeScript | super::detect::Language::JavaScript => {
-                Self::spawn("typescript-language-server", &["--stdio"]).await
-            }
-            super::detect::Language::Go => Self::spawn("gopls", &[]).await,
-            _ => Err(ToolError::Other(format!(
+        use super::detect::Language;
+        let Some(command) = super::server_command(language) else {
+            return Err(ToolError::Other(format!(
                 "no LSP server configured for language {:?}",
                 language
-            ))),
+            )));
+        };
+        match language {
+            Language::Python | Language::TypeScript | Language::JavaScript => {
+                Self::spawn(command, &["--stdio"]).await
+            }
+            _ => Self::spawn(command, &[]).await,
         }
     }
 }
