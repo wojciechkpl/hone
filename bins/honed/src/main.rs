@@ -742,12 +742,16 @@ struct AuthGateOk {
 
 impl std::fmt::Debug for AuthGateOk {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            normalized_token,
+            warn_unauth,
+        } = self;
         f.debug_struct("AuthGateOk")
             .field(
                 "normalized_token",
-                &hone_config::redact::RedactedOpt(&self.normalized_token),
+                &hone_config::redact::RedactedOpt(normalized_token),
             )
-            .field("warn_unauth", &self.warn_unauth)
+            .field("warn_unauth", warn_unauth)
             .finish()
     }
 }

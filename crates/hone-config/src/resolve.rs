@@ -149,11 +149,17 @@ pub struct ProviderSettings {
 
 impl std::fmt::Debug for ProviderSettings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            api_key,
+            api_key_env,
+            base_url,
+            default_model,
+        } = self;
         f.debug_struct("ProviderSettings")
-            .field("api_key", &crate::redact::RedactedOpt(&self.api_key))
-            .field("api_key_env", &self.api_key_env)
-            .field("base_url", &self.base_url)
-            .field("default_model", &self.default_model)
+            .field("api_key", &crate::redact::RedactedOpt(api_key))
+            .field("api_key_env", api_key_env)
+            .field("base_url", base_url)
+            .field("default_model", default_model)
             .finish()
     }
 }

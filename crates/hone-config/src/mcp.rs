@@ -30,13 +30,21 @@ pub struct McpServerConfig {
 
 impl std::fmt::Debug for McpServerConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            command,
+            args,
+            env,
+            disabled,
+            timeout_ms,
+            handshake_timeout_ms,
+        } = self;
         f.debug_struct("McpServerConfig")
-            .field("command", &self.command)
-            .field("args", &self.args)
-            .field("env", &crate::redact::RedactedValues(&self.env))
-            .field("disabled", &self.disabled)
-            .field("timeout_ms", &self.timeout_ms)
-            .field("handshake_timeout_ms", &self.handshake_timeout_ms)
+            .field("command", command)
+            .field("args", args)
+            .field("env", &crate::redact::RedactedValues(env))
+            .field("disabled", disabled)
+            .field("timeout_ms", timeout_ms)
+            .field("handshake_timeout_ms", handshake_timeout_ms)
             .finish()
     }
 }
@@ -85,7 +93,14 @@ fn read_mcp_file(path: &Path) -> Option<McpConfig> {
             Err(e) => {
                 tracing::warn!(
                     path = %path.display(),
-                    error = %e,
+                    // Not `e`'s message: serde_json quotes the offending value,
+                    // which may be a secret.
+                    error = %format_args!(
+                        "{:?} at line {} column {}",
+                        e.classify(),
+                        e.line(),
+                        e.column()
+                    ),
                     "failed to parse MCP config, skipping"
                 );
                 None

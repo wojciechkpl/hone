@@ -27,9 +27,10 @@ pub(crate) struct ExternalDaemon {
 
 impl std::fmt::Debug for ExternalDaemon {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { url, token } = self;
         f.debug_struct("ExternalDaemon")
-            .field("url", &self.url)
-            .field("token", &crate::redact::RedactedOpt(&self.token))
+            .field("url", url)
+            .field("token", &crate::redact::RedactedOpt(token))
             .finish()
     }
 }

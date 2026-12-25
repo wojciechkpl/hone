@@ -15,8 +15,12 @@ pub struct TunnelConfig {
 
 impl std::fmt::Debug for TunnelConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            local_port,
+            auth_token: _,
+        } = self;
         f.debug_struct("TunnelConfig")
-            .field("local_port", &self.local_port)
+            .field("local_port", local_port)
             .field("auth_token", &hone_config::redact::Redacted)
             .finish()
     }

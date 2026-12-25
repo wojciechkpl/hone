@@ -56,14 +56,17 @@ pub struct SidecarInfo {
 
 impl std::fmt::Debug for SidecarInfo {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            url,
+            port,
+            pid,
+            bearer_token,
+        } = self;
         f.debug_struct("SidecarInfo")
-            .field("url", &self.url)
-            .field("port", &self.port)
-            .field("pid", &self.pid)
-            .field(
-                "bearer_token",
-                &crate::redact::RedactedOpt(&self.bearer_token),
-            )
+            .field("url", url)
+            .field("port", port)
+            .field("pid", pid)
+            .field("bearer_token", &crate::redact::RedactedOpt(bearer_token))
             .finish()
     }
 }

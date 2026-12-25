@@ -119,10 +119,15 @@ pub struct ServerConfig {
 
 impl std::fmt::Debug for ServerConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            host,
+            port,
+            auth_token,
+        } = self;
         f.debug_struct("ServerConfig")
-            .field("host", &self.host)
-            .field("port", &self.port)
-            .field("auth_token", &crate::redact::RedactedOpt(&self.auth_token))
+            .field("host", host)
+            .field("port", port)
+            .field("auth_token", &crate::redact::RedactedOpt(auth_token))
             .finish()
     }
 }
@@ -163,11 +168,17 @@ pub struct WizardProviderConfig {
 
 impl std::fmt::Debug for WizardProviderConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            name,
+            api_key,
+            model,
+            base_url,
+        } = self;
         f.debug_struct("WizardProviderConfig")
-            .field("name", &self.name)
-            .field("api_key", &crate::redact::RedactedOpt(&self.api_key))
-            .field("model", &self.model)
-            .field("base_url", &self.base_url)
+            .field("name", name)
+            .field("api_key", &crate::redact::RedactedOpt(api_key))
+            .field("model", model)
+            .field("base_url", base_url)
             .finish()
     }
 }
