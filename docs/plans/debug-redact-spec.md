@@ -1,6 +1,6 @@
 # Debug output hides secrets
 
-Status: draft, 2026-12-25.
+Status: draft, 2026-12-25 (review round 1 added the last two rules).
 
 ## Problem
 
@@ -58,6 +58,12 @@ flowchart LR
   - `PartialEq` still compares the real value;
   - `Clone`, field types and field visibility, so no call site changes.
 - hone-desktop doesn't depend on hone-config, so it gets its own small helper.
+- Each hand-written `Debug` destructures `self` without `..` (an enum: an exhaustive
+  `match` with no `..`), so adding a field breaks the build until someone decides
+  whether the new field is secret.
+- An MCP file that fails to parse is logged with its path, line, column and the error
+  kind only. serde_json's message quotes the offending value, so a token written as
+  `"env": "GITHUB_TOKEN=..."` used to reach the `failed to parse MCP config` warning.
 
 ## Tests
 
@@ -76,6 +82,9 @@ flowchart LR
   - two `ProviderSettings` that differ only in `api_key` are not equal;
   - serializing `WizardProviderConfig`, `McpServerConfig` and `TunnelConfig` still
     writes the real secret.
+- **MCP parse error:** a `.hone/mcp.json` whose `env` is a string holding a secret,
+  and another whose `args` is one; the captured warning names the file and the line
+  but not the secret.
 - **Where the tests go:**
   - `crates/hone-config/tests/debug_redact.rs`;
   - `crates/hone-server/tests/debug_redact.rs`;
@@ -86,6 +95,12 @@ flowchart LR
 
 - MCP `args`: a token passed as a command-line argument stays visible.
 - Zeroizing memory, or a `secrecy`-style wrapper type that would change field types.
-- `TunnelConfig`'s JSON on the API.
+- What still carries the real value, by design: `Serialize` sends honed tokens to the
+  desktop webview (`list_daemons`) and to API bodies, including `TunnelConfig`'s JSON.
+- Credentials inside a URL (`http://user:pass@host` in `base_url` or a daemon `url`)
+  stay visible in Debug.
+- `Config::from_toml_str` and `Config::load` put toml's message, which quotes the
+  source line, into their error. Only tests call them; the runtime loader
+  (`ConfigLayer::from_toml`) already leaves the file's text out. Follow-up.
 - Types that don't derive `Debug` today and must not start to: `AnthropicProvider`,
   `OpenAiProvider`, `QueueClient`, `SearchBackend` and hone-server's `AppState`.
