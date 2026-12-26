@@ -148,18 +148,33 @@ choice: they take Anthropic if a key is available, else OpenAI, with their own m
 ### What `hone configure` writes
 
 The wizard asks for a provider (Anthropic, OpenAI, DeepSeek, OpenRouter, Ollama or
-Claude CLI), an API key when one is needed, and a model, then writes
-`~/.config/hone/config.toml`. It replaces the whole file, so anything else you put there
-(`[providers.*]`, `fallback_models`, `[[routing]]`, `[pricing]`, ...) is lost; copy it first:
+Claude CLI), an API key when one is needed, and a model, then sets the `[provider]`
+table in `~/.config/hone/config.toml`:
 
 ```toml
 [provider]
 name = "deepseek"
 api_key = "sk-..."
 model = "deepseek-chat"
-
 base_url = "https://api.deepseek.com"
 ```
+
+It changes only `name`, `model`, `api_key` and `base_url` in that table, and removes
+`api_key` or `base_url` when the new provider doesn't use one. Everything else in the
+file stays, comments included: `[providers.*]`, `default_model`, `fallback_models`,
+`[[routing]]`, `[pricing]`, `[mcp]`, `[server]` and so on.
+
+- **A file it can't read.** If `config.toml` isn't valid TOML (or UTF-8), or is
+  read-only, the wizard stops before asking anything and leaves the file as it is. The
+  message gives the line and column, never the file's text. Fix or remove the file,
+  then run it again.
+- **Notes after saving.** The wizard says so when a `default_model` in the file will
+  win over the model you chose, and when `hone` will still refuse the file because of
+  something outside `[provider]`.
+- **Permissions.** A new file is created readable only by you (`0600`). An existing
+  file keeps its mode, except that other users lose access once it holds a key.
+- **Symlinks.** If `config.toml` is a symlink (to a dotfiles repository, for example),
+  the wizard updates the file it points to and the link stays.
 
 Hone reads this table only from the user file:
 
