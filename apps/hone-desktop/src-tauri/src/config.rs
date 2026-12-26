@@ -1,7 +1,8 @@
 //! Persistent desktop-app preferences (~/.config/hone/desktop.json).
 //!
-//! Kept tiny and forward-compatible: unknown fields are preserved on round-
-//! trip via `serde_json::Value`, but only the fields we read are typed.
+//! Kept tiny: only the fields we read are typed. Fields this version doesn't know are
+//! dropped on the next save. A file that doesn't parse is moved aside; see
+//! [`DesktopConfig::load_from`].
 //!
 //! Phase 5A multi-daemon: a config now carries a *list* of daemon
 //! profiles plus an `active` pointer. The legacy single-daemon shape
@@ -75,19 +76,21 @@ impl DesktopConfig {
         }
     }
 
-    /// Load `path`. A missing or unreadable file gives the default. A file that doesn't parse
-    /// is renamed to `<name>.unreadable-<unix seconds>` (so a later `save` can't destroy it),
-    /// with one warning that names the new path and never quotes file text.
+    /// Load `path`. A missing file, or one the OS can't read, gives the default. A leading
+    /// UTF-8 BOM is skipped. A file that doesn't parse (invalid JSON, invalid UTF-8 or the
+    /// wrong shape) is renamed to `<name>.unreadable-<unix seconds>`, so a later `save` can't
+    /// destroy it, with one warning that names the new path and never quotes file text.
     pub fn load_from(path: &Path) -> Self {
-        let Ok(raw) = std::fs::read_to_string(path) else {
+        let Ok(raw) = std::fs::read(path) else {
             return Self::default();
         };
-        match serde_json::from_str::<DesktopConfig>(&raw) {
+        let body = raw.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&raw);
+        match serde_json::from_slice::<DesktopConfig>(body) {
             Ok(mut cfg) => {
                 cfg.migrate_legacy();
                 cfg
             }
-            Err(_) => {
+            Err(e) => {
                 let secs = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs())
@@ -95,13 +98,19 @@ impl DesktopConfig {
                 let mut name = path.file_name().unwrap_or_default().to_os_string();
                 name.push(format!(".unreadable-{secs}"));
                 let moved = path.with_file_name(name);
+                // Valid JSON of the wrong shape: probably written by a newer version.
+                let what = if e.classify() == serde_json::error::Category::Data {
+                    "doesn't match this version's format (perhaps written by a newer version of Hone)"
+                } else {
+                    "is not valid JSON"
+                };
                 match std::fs::rename(path, &moved) {
                     Ok(()) => eprintln!(
-                        "hone-desktop: warning: desktop config is not valid JSON; moved it to {} and started with the defaults",
+                        "hone-desktop: warning: desktop config {what}; moved it to {} and started with the defaults",
                         moved.display()
                     ),
                     Err(_) => eprintln!(
-                        "hone-desktop: warning: desktop config is not valid JSON and could not be moved aside; started with the defaults"
+                        "hone-desktop: warning: desktop config {what} and could not be moved aside; started with the defaults"
                     ),
                 }
                 Self::default()
