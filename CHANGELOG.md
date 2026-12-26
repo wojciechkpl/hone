@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Fixed: the desktop app no longer overwrites files it can't read
+
+- **Installing an MCP server:** when the project's `.hone/mcp.json` didn't parse (a trailing comma was enough), the desktop app treated it as empty, added the new server and wrote the file back. Every other server in it was deleted, `env` tokens included. Now the install stops with an error such as `/p/.hone/mcp.json is not valid JSON (syntax error at line 3, column 5); fix or remove it, then try again`, and the file is left as it was. An empty file still counts as having no servers.
+- **The app's own settings (`desktop.json`):** a file that didn't parse, or wasn't valid UTF-8, was treated as empty, and the next settings change saved over it, deleting your daemon profiles and their tokens. Now the app renames it to `desktop.json.unreadable-<time>` in the same folder, starts with the default settings and prints a warning, so you can recover the profiles by hand. A leading byte-order mark is skipped, not treated as an error.
+
 ### Security: API keys and tokens stay out of debug output and logs
 
 - **Debug output:** API keys, honed bearer tokens and MCP server `env` values now print as `<redacted>` in Rust `Debug` output. That covers the provider settings, the user config's `[provider]` and `[server]` tables, `.hone/mcp.json` server entries, honed's tunnel settings and the desktop app's daemon settings. Nothing printed these before, but one `dbg!`, debug log line or failed assertion would have printed the secret in full. Config files, API responses and comparisons still use the real values.

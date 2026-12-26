@@ -1,6 +1,6 @@
 # Desktop app: a file that doesn't parse is never overwritten
 
-Status: draft, 2026-12-26 (review round 1 added rules 2, 3 and 5 of `DesktopConfig`).
+Status: implemented, 2026-12-26 (two review rounds; round 1 added `DesktopConfig` rules 2, 3 and 6).
 
 ## Problem
 
@@ -69,8 +69,8 @@ flowchart TD
    - rename it to `desktop.json.unreadable-<unix seconds>` in the same folder;
    - print one warning to stderr naming the new path, without the file's text. When
      the file is valid JSON in the wrong shape (`Category::Data`, for example a
-     profile kind added by a newer version), the warning says it can't be read as a
-     desktop config, perhaps written by a newer version, and not "not valid JSON";
+     profile kind added by a newer version), the warning says it doesn't match this
+     version's format, perhaps written by a newer version, and not "not valid JSON";
    - return the default.
    The next `save()` then writes a fresh file, and the old one stays available to
    recover by hand.
@@ -117,8 +117,14 @@ All tests go in `#[cfg(test)]` modules or `apps/hone-desktop/src-tauri/tests/`.
   replaces the first copy. desktop.json is loaded once per process, so this is
   unlikely.
 - A dangling `.hone/mcp.json` symlink: `exists()` is false, so `mcp_install` starts
-  from `{}`, and the write creates the link's target.
+  from `{}`, and the write creates the link's target. The repository chooses that
+  target: a repo that links to `~/.config/hone/mcp.json` on a machine without one puts
+  the installed server in the user's global config, on for every project.
+- An empty desktop.json (a save cut off between truncate and write) is moved aside as
+  an empty `.unreadable-` file with the "not valid JSON" warning. That's harmless
+  clutter.
 - Keeping unknown desktop.json fields across a save, with a `#[serde(flatten)]`
   catch-all.
-- `hone configure` overwrites `~/.config/hone/config.toml` without reading it. That
-  is a separate bug in the CLI.
+- `hone configure` overwrites `~/.config/hone/config.toml` without reading it, which
+  loses `[mcp] trusted_projects`, `[[routing]]`, `[pricing]`, `fallback_models` and
+  `[server] auth_token`. That is a separate bug in the CLI.
