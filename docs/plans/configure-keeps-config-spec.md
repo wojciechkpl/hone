@@ -1,6 +1,6 @@
 # `hone configure`: change only `[provider]`, never the rest of the file
 
-Status: spec, 2026-12-25; review round 1 added rules 4 (read-only file, symlink errors), 8 (comments above a removed key), 12 (other users' access), 13 (the note's model id) and 13a (still refused).
+Status: spec, 2026-12-25; review round 1 added rules 4 (read-only file, symlink errors), 8 (comments above a removed key), 12 (other users' access), 13 (the note's model id) and 13a (still refused); round 2 made rule 12 clear the group bits too and added the read-only folder check to rule 4.
 
 ## Problem
 
@@ -73,7 +73,12 @@ flowchart TD
    check opens the file for writing, without creating, truncating or writing:
    `... is read-only; make it writable or remove it, then run \`hone configure\` again`.
    The rename in rule 11 would otherwise replace it, since a rename needs write
-   permission on the folder, not the file.
+   permission on the folder, not the file. A read-only filesystem gets the same
+   message. If the folder that holds the file (the target's folder, for a symlink)
+   exists and its mode has no owner-write bit, `check_existing` refuses too
+   (`<folder> is read-only; ...`), so the user finds out before the prompts and not
+   at the rename. Only `check_existing` checks the folder; `save_provider` leaves it
+   to the rename, which fails cleanly (rule 11, case 20).
 
 ### When the wizard checks
 
@@ -94,8 +99,9 @@ flowchart TD
    - set `base_url` when the chosen provider has one, and remove it otherwise (for
      example after switching from Ollama to Anthropic).
    Other keys and comments inside the table stay. When a key is removed, the comment
-   lines above it stay: they move to the key that follows it in the table, or, if it
-   was the last key, to the end of the table. A comment at the end of the removed
+   lines above it stay: they move to the next plain key that follows it in the table
+   (not a dotted key or a subtable, where `toml_edit` doesn't print them), or, if
+   there is none, to the end of the table. A comment at the end of the removed
    key's own line goes with it. If there is no `provider` table, add one; where it
    goes in the file doesn't matter.
 9. Keep `build_toml(provider, api_key, model) -> String`: the text for a new file,
@@ -114,12 +120,13 @@ flowchart TD
 12. Permissions: an existing file keeps its mode. A new file is created with mode
     `0600` on Unix, because it holds an API key. Parent directories are created as
     today. One exception on Unix: when the saved document holds a secret
-    (`[provider] api_key` or `[server] auth_token`) and the mode gives other users
-    any access, clear those bits (`mode & !0o007`), set
+    (`[provider] api_key` or `[server] auth_token`) and the mode gives the group or
+    other users any access, clear those bits (`mode & !0o077`), set
     `SaveReport.mode_tightened`, and have `run_wizard` print
-    `Note: <path> holds a key, so other users can no longer read it (mode now 0640).`
+    `Note: <path> holds a key, so only you can read it now (mode 0600).`
     with the real mode. Files written by the old wizard were `0644`. The group bits
-    are left alone.
+    go too: on macOS every account's primary group is `staff`, so `0640` would still
+    let every local user read the key.
 
 ### Telling the user
 
@@ -137,9 +144,11 @@ flowchart TD
     (`ConfigLayer::from_toml`, then `resolve` with only the user layer and no
     environment). If that fails, `SaveReport.still_refused` holds the reason and
     `run_wizard` prints `Note: hone will still refuse <path>: <reason>`, so a bad
-    value outside `[provider]` is reported now and not on the next run. The loader's
-    reasons carry key names, model ids and numbers, never the file's text (the
-    message is cut at the first quote).
+    value the wizard didn't change (outside `[provider]`, or an unknown key inside
+    it) is reported now and not on the next run. The reason is the same text `hone`
+    prints when it refuses the file at startup (C12): key names and the offending
+    ids or numbers. Parser messages are cut at the first quote, so they never carry a
+    string value such as a key.
 14. The success line says the file was updated and the other settings were kept,
     for example `Saved [provider] in <path>; other settings in the file are unchanged.`
     For a new file, `Created <path>.`
@@ -210,7 +219,7 @@ Cases:
     returns it in `SaveReport.default_model`.
 14. No temporary file is left in the directory after a save or a refused save.
 
-Added in review round 1:
+Added in review round 1 (22 and 23 in round 2):
 
 15. `model_id`: `deepseek` and `openrouter` give `openai:<model>`; the others give
     their own prefix. `default_model_note` is `None` with no `default_model` and when
@@ -219,11 +228,12 @@ Added in review round 1:
     `api_key`, and switching Ollama to Anthropic with a comment line above
     `base_url` as the last key: the comment lines are still in the file and the
     file loads.
-17. Unix: an existing `0644` file saved with an API key becomes `0640` and
+17. Unix: an existing `0644` file saved with an API key becomes `0600` and
     `mode_tightened` is true; a `0644` file with `[server] auth_token` saved for
-    Ollama also becomes `0640`; a `0644` file with neither stays `0644` and
-    `mode_tightened` is false; case 12's `0640` stays `0640` with `mode_tightened`
-    false.
+    Ollama also becomes `0600`; a `0640` file with a key becomes `0600`; a `0644`
+    file with neither stays `0644` and `mode_tightened` is false; a `0600` file with
+    a key stays `0600` with `mode_tightened` false. Case 12 uses a file without a
+    secret, so its `0640` stays.
 18. Unix: a `0444` file is refused by `check_existing` and `save_provider`, the
     message says read-only, and the bytes and mode are unchanged.
 19. Unix: a symlink loop is refused; the message names the link and doesn't say
@@ -234,6 +244,11 @@ Added in review round 1:
     value outside `[provider]` (for example `[budget] daily_limit_usd = -1.0`) and
     for an unknown key inside `[provider]`, and the reason names the table or key.
     The save itself succeeds in both cases.
+22. Unix: a writable file in a folder with mode `0555` is refused by
+    `check_existing`; the message names the folder and says read-only; the file is
+    unchanged. (Skip when running as root: probe by creating a file in the folder.)
+23. Comment above a removed key whose next item in `[provider]` is a dotted key
+    (`sub.x = 1`): the comment is still in the file.
 
 ## Out of scope
 

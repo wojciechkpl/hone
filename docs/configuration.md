@@ -164,15 +164,16 @@ It changes only `name`, `model`, `api_key` and `base_url` in that table, and rem
 file stays, comments included: `[providers.*]`, `default_model`, `fallback_models`,
 `[[routing]]`, `[pricing]`, `[mcp]`, `[server]` and so on.
 
-- **A file it can't read.** If `config.toml` isn't valid TOML (or UTF-8), or is
-  read-only, the wizard stops before asking anything and leaves the file as it is. The
+- **A file it can't read.** If `config.toml` isn't valid TOML (or UTF-8), or it or its
+  folder is read-only, the wizard stops before asking anything and leaves the file as it is. The
   message gives the line and column, never the file's text. Fix or remove the file,
   then run it again.
 - **Notes after saving.** The wizard says so when a `default_model` in the file will
   win over the model you chose, and when `hone` will still refuse the file because of
-  something outside `[provider]`.
+  something the wizard didn't change.
 - **Permissions.** A new file is created readable only by you (`0600`). An existing
-  file keeps its mode, except that other users lose access once it holds a key.
+  file keeps its mode, except that a file holding a key (`api_key` or `[server]
+  auth_token`) is made readable only by you.
 - **Symlinks.** If `config.toml` is a symlink (to a dotfiles repository, for example),
   the wizard updates the file it points to and the link stays.
 
