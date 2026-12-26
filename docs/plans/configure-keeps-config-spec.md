@@ -1,6 +1,6 @@
 # `hone configure`: change only `[provider]`, never the rest of the file
 
-Status: spec, 2026-12-25; review round 1 added rules 4 (read-only file, symlink errors), 8 (comments above a removed key), 12 (other users' access), 13 (the note's model id) and 13a (still refused); round 2 made rule 12 clear the group bits too and added the read-only folder check to rule 4.
+Status: implemented, 2026-12-25 (two review rounds, both APPROVE); review round 1 added rules 4 (read-only file, symlink errors), 8 (comments above a removed key), 12 (other users' access), 13 (the note's model id) and 13a (still refused); round 2 made rule 12 clear the group bits too and added the read-only folder check to rule 4.
 
 ## Problem
 
