@@ -1,0 +1,98 @@
+# Desktop app: a file that doesn't parse is never overwritten
+
+Status: draft, 2026-12-26.
+
+## Problem
+
+The desktop app (`apps/hone-desktop/src-tauri`) reads two JSON files, changes them
+and writes them back. When a file doesn't parse, it carries on as if the file were
+empty and then overwrites it:
+
+| File | Code | What is lost |
+|---|---|---|
+| `<project>/.hone/mcp.json` | `commands::mcp_install` | Every other MCP server entry, `env` tokens included. It happens at once, on the install. |
+| `<config dir>/hone/desktop.json` | `config::DesktopConfig::load_or_default` | Every daemon profile (URLs, tokens). It happens on the next settings change, which calls `save()`. |
+
+A trailing comma or a merge-conflict marker is enough to trigger it. Nothing is
+backed up and no error is shown.
+
+```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}, "flowchart": {"nodeSpacing": 25, "rankSpacing": 30, "padding": 8}, "sequence": {"actorMargin": 30, "messageMargin": 25, "boxMargin": 6}, "gantt": {"barHeight": 16, "barGap": 3}}}%%
+flowchart TD
+    A[mcp_install] --> B{.hone/mcp.json exists?}
+    B -- no --> E["start from {}"]
+    B -- yes --> C{empty or only whitespace?}
+    C -- yes --> E
+    C -- no --> D{parses as JSON?}
+    D -- no --> X["Err: not valid JSON, line and column; file unchanged"]
+    D -- yes --> F{object with an object mcpServers?}
+    F -- no --> Y[Err as today; file unchanged]
+    F -- yes --> G[insert entry, write file]
+    E --> G
+```
+
+## Rule
+
+### `mcp_install`
+
+1. If the file is missing, start from `{}`, as today.
+2. If the file is empty or holds only whitespace, start from `{}`. There are no
+   entries to lose.
+3. If the file doesn't parse as JSON, return `Err` and don't write anything. The file
+   stays byte-for-byte the same.
+   - The message names the file, says it is not valid JSON, and gives the line and
+     column, for example
+     `/p/.hone/mcp.json is not valid JSON (syntax error at line 3, column 5); fix or remove it, then try again`.
+   - It never quotes the file's text, which may hold tokens (as in PR #156).
+4. If the JSON isn't an object, or its `mcpServers` isn't an object, return the
+   existing errors. The file stays unchanged; that happens today and the tests pin it.
+5. Everything else is unchanged:
+   - `force`;
+   - id validation;
+   - sibling entries are kept;
+   - the returned path.
+6. Fix the doc comment: the entry's `command` and `args` are copied, and `env` is not.
+
+### `DesktopConfig`
+
+1. Add `DesktopConfig::load_from(path: &Path) -> DesktopConfig`.
+   `load_or_default()` calls it with `config_path()`; with no config dir it returns
+   the default, as today.
+2. If the file is missing or can't be read, return the default, as today.
+3. If the file doesn't parse:
+   - rename it to `desktop.json.unreadable-<unix seconds>` in the same folder;
+   - print one warning to stderr naming the new path, without the file's text;
+   - return the default.
+   The next `save()` then writes a fresh file, and the old one stays available to
+   recover by hand.
+   - If the rename fails, still return the default and print the warning without a
+     backup path. In that case the next save can overwrite the file, as before.
+     This is accepted: the rename only fails when the folder isn't writable, and then
+     the save fails too.
+4. If the file parses, run `migrate_legacy` and return it, as today.
+
+## Tests
+
+All tests go in `#[cfg(test)]` modules or `apps/hone-desktop/src-tauri/tests/`.
+
+- **`mcp_install`:**
+  - an invalid file (trailing comma, with a fake token on another line) gives `Err`.
+    The message contains the path, "not valid JSON" and the line number, and not the
+    token. The file is byte-for-byte unchanged;
+  - an empty file and a whitespace-only file install the entry;
+  - a JSON array and an `mcpServers` string each give `Err`, with the file unchanged;
+  - the existing tests stay green.
+- **`DesktopConfig::load_from`:**
+  - invalid JSON gives the default. The original path no longer exists, and exactly
+    one `desktop.json.unreadable-*` sibling holds the original bytes;
+  - a missing file gives the default and creates no file;
+  - a valid file loads as today, legacy migration included.
+
+## Out of scope
+
+- Atomic writes (temp file plus rename). `.hone/mcp.json` may be a symlink, for
+  example to a Claude Code config, and a rename would replace the link with a plain
+  file.
+- Key order: `serde_json::Value` without `preserve_order` sorts keys on rewrite.
+- The webview showing the error: the command already returns `Err(String)`, which
+  the UI shows.
