@@ -451,16 +451,91 @@ fn test_c12_plain_one_shot_is_also_covered() {
 }
 
 #[test]
-fn test_c13_configure_still_runs_when_the_existing_file_is_broken_and_rewrites_it() {
+fn test_c13_configure_refuses_a_file_that_is_not_toml_and_leaves_it_unchanged() {
     let e = env();
-    write(&e.user_config(), "this is = = not toml");
+    let body = "this is = = not toml";
+    write(&e.user_config(), body);
 
-    // provider 6 = Claude CLI (no key), model 1.
+    // provider 6 = Claude CLI (no key), model 1: must never be read, the check comes first.
+    let o = hone_with_stdin(&e, &[], &["configure"], "6\n1\n");
+
+    assert_ne!(o.code, Some(0), "stdout: {}", o.stdout);
+    assert!(
+        o.stderr.contains(&e.user_config().display().to_string()),
+        "{}",
+        o.stderr
+    );
+    assert!(o.stderr.contains("line 1"), "{}", o.stderr);
+    assert!(o.stderr.contains("column"), "{}", o.stderr);
+    assert!(
+        !o.stderr.contains("not toml"),
+        "quotes the file: {}",
+        o.stderr
+    );
+    assert_eq!(std::fs::read(e.user_config()).unwrap(), body.as_bytes());
+    assert!(
+        !o.stdout.contains("Step 1"),
+        "a prompt was shown: {}",
+        o.stdout
+    );
+}
+
+#[test]
+fn test_c13_configure_keeps_the_rest_of_the_file() {
+    let e = env();
+    let token = secret("tok");
+    let lines = [
+        "# my own notes".to_owned(),
+        "[mcp]".to_owned(),
+        "trusted_projects = [\"/abs/proj\"]".to_owned(),
+        "[[routing]]".to_owned(),
+        "task = \"file_read\"".to_owned(),
+        "model = \"ollama:llama3.2\"".to_owned(),
+        "[server]".to_owned(),
+        format!("auth_token = \"{token}\""),
+    ];
+    let body = format!(
+        "{}\n[provider]\nname = \"ollama\"\nmodel = \"llama3.2\"\nbase_url = \"http://localhost:11434\"\n",
+        lines.join("\n")
+    );
+    write(&e.user_config(), &body);
+
     let o = hone_with_stdin(&e, &[], &["configure"], "6\n1\n");
 
     assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
-    let written = std::fs::read_to_string(e.user_config()).unwrap();
-    assert!(written.contains("claude-cli"), "{written}");
+    let after = std::fs::read_to_string(e.user_config()).unwrap();
+    for l in &lines {
+        assert!(after.lines().any(|x| x == l), "lost {l:?}:\n{after}");
+    }
+    assert!(after.contains("claude-cli"), "{after}");
+    assert!(!after.contains("base_url"), "{after}");
+    assert!(!after.contains("ollama\"\nmodel"), "{after}");
+    assert!(
+        o.stdout
+            .contains("other settings in the file are unchanged"),
+        "{}",
+        o.stdout
+    );
+    assert!(!o.stdout.contains("takes precedence"), "{}", o.stdout);
+}
+
+#[test]
+fn test_c13_configure_says_when_default_model_takes_precedence() {
+    let e = env();
+    write(
+        &e.user_config(),
+        "default_model = \"ollama:qwen2.5-coder\"\n",
+    );
+
+    let o = hone_with_stdin(&e, &[], &["configure"], "6\n1\n");
+
+    assert_eq!(o.code, Some(0), "stderr: {}", o.stderr);
+    assert!(o.stdout.contains("takes precedence"), "{}", o.stdout);
+    let after = std::fs::read_to_string(e.user_config()).unwrap();
+    assert!(
+        after.contains("default_model = \"ollama:qwen2.5-coder\""),
+        "{after}"
+    );
 }
 
 #[test]
