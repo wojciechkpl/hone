@@ -958,4 +958,271 @@ base_url = "http://box:11434"
         save_provider(&fresh, prov("ollama"), None, "llama3.2").unwrap();
         assert_eq!(names(new_dir.path()), vec!["config.toml"]);
     }
+
+    // ---- review round 1 (spec cases 15-21) -----------------------------------------------
+
+    // Case 15
+    #[test]
+    fn model_id_uses_the_resolvers_prefix_map() {
+        assert_eq!(model_id(prov("anthropic"), "m"), "anthropic:m");
+        assert_eq!(model_id(prov("openai"), "m"), "openai:m");
+        assert_eq!(model_id(prov("deepseek"), "m"), "openai:m");
+        assert_eq!(model_id(prov("openrouter"), "m"), "openai:m");
+        assert_eq!(model_id(prov("ollama"), "m"), "ollama:m");
+        assert_eq!(model_id(prov("claude-cli"), "m"), "claude-cli:m");
+    }
+
+    #[test]
+    fn default_model_note_is_none_without_a_default_or_when_it_equals_the_choice() {
+        let path = Path::new("/home/u/.config/hone/config.toml");
+        let p = prov("deepseek");
+        assert_eq!(default_model_note(path, None, p, "deepseek-chat"), None);
+        assert_eq!(
+            default_model_note(path, Some("openai:deepseek-chat"), p, "deepseek-chat"),
+            None
+        );
+    }
+
+    #[test]
+    fn default_model_note_names_the_path_the_value_and_the_resolver_id() {
+        let path = Path::new("/home/u/.config/hone/config.toml");
+        let note = default_model_note(
+            path,
+            Some("ollama:qwen2.5-coder"),
+            prov("deepseek"),
+            "deepseek-chat",
+        )
+        .expect("a different default_model needs a note");
+        assert!(note.contains("/home/u/.config/hone/config.toml"), "{note}");
+        assert!(note.contains("ollama:qwen2.5-coder"), "{note}");
+        assert!(note.contains("takes precedence"), "{note}");
+        assert!(note.contains("openai:deepseek-chat"), "{note}");
+        assert!(!note.contains("deepseek:deepseek-chat"), "{note}");
+    }
+
+    // Case 16
+    #[test]
+    fn comment_above_a_removed_api_key_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let k = key();
+        std::fs::write(
+            &path,
+            format!(
+                "[provider]\nname = \"anthropic\"\n# rotate in March\napi_key = \"{k}\"  # work\nmodel = \"c\"\n"
+            ),
+        )
+        .unwrap();
+
+        save_provider(&path, prov("ollama"), None, "llama3.2").unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# rotate in March"), "{text}");
+        assert!(!text.contains(&k), "{text}");
+        assert_eq!(load(&path).ollama.default_model, "llama3.2");
+    }
+
+    #[test]
+    fn comment_above_a_removed_last_base_url_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "[provider]\nname = \"ollama\"\nmodel = \"llama3.2\"\n# my box, not localhost\nbase_url = \"http://localhost:11434\"\n",
+        )
+        .unwrap();
+
+        save_provider(&path, prov("anthropic"), Some(&key()), "claude-sonnet-4-5").unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# my box, not localhost"), "{text}");
+        assert!(!text.contains("base_url"), "{text}");
+        assert_eq!(
+            load(&path).model.unwrap().model.as_str(),
+            "anthropic:claude-sonnet-4-5"
+        );
+    }
+
+    // Case 17
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[cfg(unix)]
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_0644_file_saved_with_an_api_key_becomes_0640_and_reports_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, RICH).unwrap();
+        set_mode(&path, 0o644);
+
+        let r = save_provider(&path, prov("anthropic"), Some(&key()), "claude-opus-4-5").unwrap();
+
+        assert_eq!(mode_of(&path), 0o640);
+        assert!(r.mode_tightened);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_0644_file_with_a_server_token_saved_for_ollama_becomes_0640() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[server]\nauth_token = \"tok-fixture-0123456789\"\n").unwrap();
+        set_mode(&path, 0o644);
+
+        let r = save_provider(&path, prov("ollama"), None, "llama3.2").unwrap();
+
+        assert_eq!(mode_of(&path), 0o640);
+        assert!(r.mode_tightened);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_0644_file_without_any_secret_stays_0644() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "# no secrets here\n").unwrap();
+        set_mode(&path, 0o644);
+
+        let r = save_provider(&path, prov("ollama"), None, "llama3.2").unwrap();
+
+        assert_eq!(mode_of(&path), 0o644);
+        assert!(!r.mode_tightened);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_0640_file_with_a_key_stays_0640_and_is_not_reported_as_tightened() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, RICH).unwrap();
+        set_mode(&path, 0o640);
+
+        let r = save_provider(&path, prov("openai"), Some(&key()), "gpt-4o").unwrap();
+
+        assert_eq!(mode_of(&path), 0o640);
+        assert!(!r.mode_tightened);
+    }
+
+    // Case 18 (as root the write would succeed, so this passes for the wrong reason there;
+    // bins/hone has no libc dependency to skip on).
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_file_is_refused_and_left_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, RICH).unwrap();
+        set_mode(&path, 0o444);
+
+        let e1 = check_existing(&path).expect_err("check");
+        let e2 = save_provider(&path, prov("openai"), Some(&key()), "gpt-4o").expect_err("save");
+
+        for e in [e1, e2] {
+            let msg = format!("{e:#}");
+            assert!(msg.contains("read-only"), "{msg}");
+            assert!(msg.contains(&path.display().to_string()), "{msg}");
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), RICH.as_bytes());
+        assert_eq!(mode_of(&path), 0o444);
+    }
+
+    // Case 19
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_loop_is_refused_without_saying_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.toml");
+        let b = dir.path().join("b.toml");
+        std::os::unix::fs::symlink(&b, &a).unwrap();
+        std::os::unix::fs::symlink(&a, &b).unwrap();
+
+        let e1 = check_existing(&a).expect_err("check");
+        let e2 = save_provider(&a, prov("openai"), Some(&key()), "gpt-4o").expect_err("save");
+
+        for e in [e1, e2] {
+            let msg = format!("{e:#}");
+            assert!(msg.contains(&a.display().to_string()), "{msg}");
+            assert!(!msg.contains("missing"), "{msg}");
+        }
+        assert!(
+            std::fs::symlink_metadata(&a)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+
+    // Case 20. Restores the folder's mode even when an assertion fails. As root the write
+    // would succeed (no libc here to skip on).
+    #[cfg(unix)]
+    struct RestoreMode(std::path::PathBuf);
+    #[cfg(unix)]
+    impl Drop for RestoreMode {
+        fn drop(&mut self) {
+            set_mode(&self.0, 0o755);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_write_returns_err_and_leaves_no_temp_file_and_the_target_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, RICH).unwrap();
+        let _restore = RestoreMode(dir.path().to_path_buf());
+        set_mode(dir.path(), 0o555);
+
+        let res = save_provider(&path, prov("openai"), Some(&key()), "gpt-4o");
+
+        set_mode(dir.path(), 0o755);
+        assert!(res.is_err(), "writing into a read-only folder must fail");
+        assert_eq!(std::fs::read(&path).unwrap(), RICH.as_bytes());
+        assert_eq!(names(dir.path()), vec!["config.toml"]);
+    }
+
+    // Case 21
+    #[test]
+    fn still_refused_is_none_for_a_file_that_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, RICH).unwrap();
+
+        let r = save_provider(&path, prov("anthropic"), Some(&key()), "claude-opus-4-5").unwrap();
+
+        assert_eq!(r.still_refused, None);
+    }
+
+    #[test]
+    fn still_refused_names_a_bad_value_outside_provider_and_the_save_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[budget]\ndaily_limit_usd = -1.0\n").unwrap();
+
+        let r = save_provider(&path, prov("ollama"), None, "llama3.2").unwrap();
+
+        let why = r.still_refused.expect("hone would refuse this file");
+        assert!(why.contains("budget"), "{why}");
+        assert!(std::fs::read_to_string(&path).unwrap().contains("llama3.2"));
+    }
+
+    #[test]
+    fn still_refused_names_an_unknown_key_inside_provider_and_the_save_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[provider]\nnote_to_self = \"keep me\"\n").unwrap();
+
+        let r = save_provider(&path, prov("ollama"), None, "llama3.2").unwrap();
+
+        let why = r.still_refused.expect("hone would refuse an unknown key");
+        assert!(why.contains("note_to_self"), "{why}");
+        assert!(!why.contains("keep me"), "{why}");
+    }
 }
