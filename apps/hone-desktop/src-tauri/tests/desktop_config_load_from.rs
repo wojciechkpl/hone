@@ -103,3 +103,47 @@ fn valid_file_with_profiles_loads_unchanged() {
     assert_eq!(cfg.daemons.len(), 1);
     assert_eq!(siblings(dir.path()), vec!["desktop.json".to_string()]);
 }
+
+#[test]
+fn invalid_utf8_is_moved_aside_like_invalid_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let bad: &[u8] = b"{\"daemons\": [{\"name\": \"\xff\"}]}";
+    std::fs::write(&path, bad).unwrap();
+
+    let cfg = DesktopConfig::load_from(&path);
+
+    assert!(cfg.daemons.is_empty() && cfg.daemon.is_none() && cfg.active.is_none());
+    assert!(!path.exists(), "the unreadable file must be moved away");
+    let moved: Vec<String> = siblings(dir.path())
+        .into_iter()
+        .filter(|n| n.starts_with("desktop.json.unreadable-"))
+        .collect();
+    assert_eq!(moved.len(), 1, "{:?}", siblings(dir.path()));
+    assert_eq!(std::fs::read(dir.path().join(&moved[0])).unwrap(), bad);
+    assert_eq!(siblings(dir.path()).len(), 1, "no other files appear");
+    let suffix = moved[0].trim_start_matches("desktop.json.unreadable-");
+    assert!(
+        !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit()),
+        "suffix is unix seconds: {suffix}"
+    );
+}
+
+#[test]
+fn leading_utf8_bom_is_accepted_and_nothing_is_moved_aside() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut body = vec![0xEF, 0xBB, 0xBF];
+    body.extend_from_slice(
+        br#"{"daemons":[{"name":"box","kind":"external","url":"http://h:1","token":null}],"active":"box"}"#,
+    );
+    std::fs::write(&path, &body).unwrap();
+
+    let cfg = DesktopConfig::load_from(&path);
+
+    assert_eq!(cfg.active.as_deref(), Some("box"));
+    assert_eq!(cfg.daemons.len(), 1);
+    assert_eq!(cfg.daemons[0].name, "box");
+    assert_eq!(siblings(dir.path()), vec!["desktop.json".to_string()]);
+    assert_eq!(std::fs::read(&path).unwrap(), body, "file untouched");
+}

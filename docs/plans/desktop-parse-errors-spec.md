@@ -1,6 +1,6 @@
 # Desktop app: a file that doesn't parse is never overwritten
 
-Status: draft, 2026-12-26.
+Status: draft, 2026-12-26 (review round 1 added rules 2, 3 and 5 of `DesktopConfig`).
 
 ## Problem
 
@@ -58,10 +58,19 @@ flowchart TD
 1. Add `DesktopConfig::load_from(path: &Path) -> DesktopConfig`.
    `load_or_default()` calls it with `config_path()`; with no config dir it returns
    the default, as today.
-2. If the file is missing or can't be read, return the default, as today.
-3. If the file doesn't parse:
+2. Read the file as bytes. If it is missing or the read fails, return the default,
+   as today. A file that isn't valid UTF-8 is not a read failure: it goes to rule 4.
+   Before, `read_to_string` failed on it, the default was returned, and the next
+   `save()` overwrote the file. That happens after a save cut off in the middle of a
+   character, or an edit in another encoding.
+3. Skip a leading UTF-8 byte-order mark (`EF BB BF`) before parsing. The app owns
+   this file, so a BOM added by an editor shouldn't cost the user their profiles.
+4. If the bytes don't parse as a `DesktopConfig` (`serde_json::from_slice`):
    - rename it to `desktop.json.unreadable-<unix seconds>` in the same folder;
-   - print one warning to stderr naming the new path, without the file's text;
+   - print one warning to stderr naming the new path, without the file's text. When
+     the file is valid JSON in the wrong shape (`Category::Data`, for example a
+     profile kind added by a newer version), the warning says it can't be read as a
+     desktop config, perhaps written by a newer version, and not "not valid JSON";
    - return the default.
    The next `save()` then writes a fresh file, and the old one stays available to
    recover by hand.
@@ -69,7 +78,9 @@ flowchart TD
      backup path. In that case the next save can overwrite the file, as before.
      This is accepted: the rename only fails when the folder isn't writable, and then
      the save fails too.
-4. If the file parses, run `migrate_legacy` and return it, as today.
+5. If the file parses, run `migrate_legacy` and return it, as today.
+6. Fix the module doc: unknown fields are not kept. `DesktopConfig` has no catch-all
+   field, so a field it doesn't know is dropped on the next save.
 
 ## Tests
 
@@ -86,7 +97,9 @@ All tests go in `#[cfg(test)]` modules or `apps/hone-desktop/src-tauri/tests/`.
   - invalid JSON gives the default. The original path no longer exists, and exactly
     one `desktop.json.unreadable-*` sibling holds the original bytes;
   - a missing file gives the default and creates no file;
-  - a valid file loads as today, legacy migration included.
+  - a valid file loads as today, legacy migration included;
+  - a file that isn't valid UTF-8 is moved aside like invalid JSON, with its bytes kept;
+  - a valid file that starts with a BOM loads, and nothing is moved aside.
 
 ## Out of scope
 
@@ -96,3 +109,16 @@ All tests go in `#[cfg(test)]` modules or `apps/hone-desktop/src-tauri/tests/`.
 - Key order: `serde_json::Value` without `preserve_order` sorts keys on rewrite.
 - The webview showing the error: the command already returns `Err(String)`, which
   the UI shows.
+- Showing the desktop.json warning in the app. `eprintln!` is invisible when the app
+  starts from Finder, so the user sees the setup screen and no hint of the
+  `.unreadable-` copy. Follow-up: keep the notice in `DaemonState` and let the UI
+  show it once.
+- Two unreadable desktop.json files loaded within the same second: the second rename
+  replaces the first copy. desktop.json is loaded once per process, so this is
+  unlikely.
+- A dangling `.hone/mcp.json` symlink: `exists()` is false, so `mcp_install` starts
+  from `{}`, and the write creates the link's target.
+- Keeping unknown desktop.json fields across a save, with a `#[serde(flatten)]`
+  catch-all.
+- `hone configure` overwrites `~/.config/hone/config.toml` without reading it. That
+  is a separate bug in the CLI.
