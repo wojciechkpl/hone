@@ -589,8 +589,9 @@ pub async fn list_mcp_installed(
 /// Install an MCP marketplace entry into the project's `.hone/mcp.json`.
 ///
 /// Writes (or merges) one entry under its `id` as the server name. The
-/// command + args + env from the marketplace entry are copied verbatim.
-/// Refuses to overwrite an existing entry without `force=true`.
+/// `command` and `args` from the marketplace entry are copied verbatim; `env` is not.
+/// Refuses to overwrite an existing entry without `force=true`. An existing file that is not
+/// valid JSON is never rewritten: the error names the path, line and column (never file text).
 ///
 /// Returns the absolute path of the file written.
 #[tauri::command]
@@ -637,7 +638,25 @@ pub async fn mcp_install(
     let mut root: serde_json::Value = if path.exists() {
         let body = std::fs::read_to_string(&path)
             .map_err(|e| format!("read {}: {e}", path.display()))?;
-        serde_json::from_str(&body).unwrap_or_else(|_| serde_json::json!({}))
+        if body.trim().is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::from_str(&body).map_err(|e| {
+                // Not serde's message: it can quote the offending value, e.g. a token.
+                let kind = match e.classify() {
+                    serde_json::error::Category::Syntax => "syntax error",
+                    serde_json::error::Category::Data => "data error",
+                    serde_json::error::Category::Eof => "unexpected end of file",
+                    serde_json::error::Category::Io => "read error",
+                };
+                format!(
+                    "{} is not valid JSON ({kind} at line {}, column {}); fix or remove it, then try again",
+                    path.display(),
+                    e.line(),
+                    e.column()
+                )
+            })?
+        }
     } else {
         serde_json::json!({})
     };

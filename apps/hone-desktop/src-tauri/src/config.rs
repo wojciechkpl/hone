@@ -8,7 +8,7 @@
 //! (`{ daemon: <DaemonMode> }`) is migrated transparently on load so old
 //! configs keep working.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -69,16 +69,44 @@ pub const LEGACY_SIDECAR_NAME: &str = "local sidecar";
 
 impl DesktopConfig {
     pub fn load_or_default() -> Self {
-        let Some(path) = config_path() else {
+        match config_path() {
+            Some(path) => Self::load_from(&path),
+            None => Self::default(),
+        }
+    }
+
+    /// Load `path`. A missing or unreadable file gives the default. A file that doesn't parse
+    /// is renamed to `<name>.unreadable-<unix seconds>` (so a later `save` can't destroy it),
+    /// with one warning that names the new path and never quotes file text.
+    pub fn load_from(path: &Path) -> Self {
+        let Ok(raw) = std::fs::read_to_string(path) else {
             return Self::default();
         };
-        let raw = match std::fs::read_to_string(&path) {
-            Ok(s) => s,
-            Err(_) => return Self::default(),
-        };
-        let mut cfg: DesktopConfig = serde_json::from_str(&raw).unwrap_or_default();
-        cfg.migrate_legacy();
-        cfg
+        match serde_json::from_str::<DesktopConfig>(&raw) {
+            Ok(mut cfg) => {
+                cfg.migrate_legacy();
+                cfg
+            }
+            Err(_) => {
+                let secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let mut name = path.file_name().unwrap_or_default().to_os_string();
+                name.push(format!(".unreadable-{secs}"));
+                let moved = path.with_file_name(name);
+                match std::fs::rename(path, &moved) {
+                    Ok(()) => eprintln!(
+                        "hone-desktop: warning: desktop config is not valid JSON; moved it to {} and started with the defaults",
+                        moved.display()
+                    ),
+                    Err(_) => eprintln!(
+                        "hone-desktop: warning: desktop config is not valid JSON and could not be moved aside; started with the defaults"
+                    ),
+                }
+                Self::default()
+            }
+        }
     }
 
     pub fn save(&self) -> std::io::Result<()> {
