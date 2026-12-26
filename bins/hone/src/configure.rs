@@ -191,7 +191,7 @@ pub fn run_wizard() -> Result<()> {
             .map(|m| m.permissions().mode() & 0o777)
             .unwrap_or(0);
         println!(
-            "Note: {} holds a key, so other users can no longer read it (mode now {mode:04o}).\n",
+            "Note: {} holds a key, so only you can read it now (mode {mode:04o}).\n",
             config_path.display()
         );
     }
@@ -231,7 +231,7 @@ fn build_toml(provider: &ProviderEntry, api_key: Option<&str>, model: &str) -> S
 pub(crate) struct SaveReport {
     /// The top-level `default_model`, which takes precedence over `[provider] model`.
     pub default_model: Option<String>,
-    /// Unix: the file held a secret and other users had access; those bits were cleared.
+    /// Unix: the file held a secret and group or other users had access; those bits were cleared.
     pub mode_tightened: bool,
     /// Why `hone` would still refuse the saved file (a bad value outside `[provider]`).
     pub still_refused: Option<String>,
@@ -296,7 +296,9 @@ fn resolve_target(path: &Path) -> Result<PathBuf> {
 }
 
 /// Read and check the config file. A missing or whitespace-only file is a new document.
-/// The message never quotes the file's text: it holds keys and tokens.
+/// The message never quotes the file's text: it holds keys and tokens. For an existing
+/// regular file it also probes real writability by opening it for write (nothing is created,
+/// truncated or written), so a file we can't replace is refused up front.
 fn read_document(path: &Path) -> Result<toml_edit::DocumentMut> {
     // Probe real writability (owner, ACLs, immutable flag), not just the mode bits: the
     // rename would replace a file we can't write. Opening for write changes nothing.
@@ -314,7 +316,14 @@ fn read_document(path: &Path) -> Result<toml_edit::DocumentMut> {
         }
         match std::fs::OpenOptions::new().write(true).open(path) {
             Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Err(denied()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+                ) =>
+            {
+                return Err(denied());
+            }
             Err(e) => {
                 return Err(
                     anyhow::Error::new(e).context(format!("failed to read {}", path.display()))
@@ -355,6 +364,17 @@ fn read_document(path: &Path) -> Result<toml_edit::DocumentMut> {
 /// Ok when the file is missing or `save_provider` would accept it.
 fn check_existing(path: &Path) -> Result<()> {
     let target = resolve_target(path)?;
+    // A folder without the owner-write bit can't take the temp file `save_provider` writes.
+    if let Some(dir) = target.parent()
+        && let Ok(m) = std::fs::metadata(dir)
+        && m.is_dir()
+        && m.permissions().readonly()
+    {
+        anyhow::bail!(
+            "{} is read-only; make it writable, then run `hone configure` again",
+            dir.display()
+        );
+    }
     read_document(&target).map(|_| ())
 }
 
@@ -432,8 +452,13 @@ fn remove_key(doc: &mut toml_edit::DocumentMut, key: &str) {
             let pos = keys.iter().position(|k| k == key);
             let block = comments.join("\n");
             if let Some(pos) = pos {
-                if let Some(next) = keys.get(pos + 1) {
-                    if let Some(mut k) = t.key_mut(next) {
+                // Plain keys only: a dotted key or a sub-table prints its text elsewhere.
+                let is_plain =
+                    |t: &toml_edit::Table, k: &String| t.get(k).is_some_and(|i| i.is_value());
+                let next = keys[pos + 1..].iter().find(|k| is_plain(t, k)).cloned();
+                let prev = keys[..pos].iter().rev().find(|k| is_plain(t, k)).cloned();
+                if let Some(next) = next {
+                    if let Some(mut k) = t.key_mut(&next) {
                         let old = k
                             .leaf_decor()
                             .prefix()
@@ -442,8 +467,9 @@ fn remove_key(doc: &mut toml_edit::DocumentMut, key: &str) {
                             .to_owned();
                         k.leaf_decor_mut().set_prefix(format!("{block}\n{old}"));
                     }
-                } else if pos > 0
-                    && let Some(v) = t.get_mut(&keys[pos - 1]).and_then(|i| i.as_value_mut())
+                } else if let Some(v) = prev
+                    .and_then(|k| t.get_mut(&k))
+                    .and_then(|i| i.as_value_mut())
                 {
                     let old = v
                         .decor()
@@ -479,7 +505,7 @@ fn save_provider(
         .map(str::to_owned);
     let text = doc.to_string();
 
-    // Unix: a file holding a secret must not stay readable by other users.
+    // Unix: a file holding a secret must not stay readable by group or other users.
     #[cfg(unix)]
     let tightened_mode = {
         use std::os::unix::fs::PermissionsExt;
@@ -495,11 +521,11 @@ fn save_provider(
             .map(|m| m.permissions().mode() & 0o777);
         match mode {
             Some(m)
-                if m & 0o007 != 0
+                if m & 0o077 != 0
                     && (has_secret("provider", "api_key")
                         || has_secret("server", "auth_token")) =>
             {
-                Some(m & !0o007)
+                Some(m & !0o077)
             }
             _ => None,
         }
@@ -516,8 +542,8 @@ fn save_provider(
 }
 
 /// Load `text` the way `hone` does (user layer only, no environment); the reason when that
-/// fails. Resolver warnings are ignored. The loader's reasons carry key names and numbers,
-/// not the file's text, but the message is still cut at its first line and first quote.
+/// fails. Resolver warnings are ignored. The reason is the same text `hone` prints at start-up
+/// (key names and offending ids); parser messages are cut at the first line and first quote.
 fn still_refused(target: &Path, text: &str) -> Option<String> {
     let layer = match hone_config::resolve::ConfigLayer::from_toml(target, text) {
         Ok(l) => l,
