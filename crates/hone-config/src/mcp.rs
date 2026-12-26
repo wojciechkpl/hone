@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 /// Configuration for a single MCP server.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct McpServerConfig {
     /// Executable to spawn.
     pub command: String,
@@ -26,6 +26,27 @@ pub struct McpServerConfig {
     /// `timeout_ms` and 60 s, so a first `npx` start can download its package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handshake_timeout_ms: Option<u64>,
+}
+
+impl std::fmt::Debug for McpServerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            command,
+            args,
+            env,
+            disabled,
+            timeout_ms,
+            handshake_timeout_ms,
+        } = self;
+        f.debug_struct("McpServerConfig")
+            .field("command", command)
+            .field("args", args)
+            .field("env", &crate::redact::RedactedValues(env))
+            .field("disabled", disabled)
+            .field("timeout_ms", timeout_ms)
+            .field("handshake_timeout_ms", handshake_timeout_ms)
+            .finish()
+    }
 }
 
 impl McpServerConfig {
@@ -72,7 +93,14 @@ fn read_mcp_file(path: &Path) -> Option<McpConfig> {
             Err(e) => {
                 tracing::warn!(
                     path = %path.display(),
-                    error = %e,
+                    // Not `e`'s message: serde_json quotes the offending value,
+                    // which may be a secret.
+                    error = %format_args!(
+                        "{:?} at line {} column {}",
+                        e.classify(),
+                        e.line(),
+                        e.column()
+                    ),
                     "failed to parse MCP config, skipping"
                 );
                 None

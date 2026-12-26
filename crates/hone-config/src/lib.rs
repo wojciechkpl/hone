@@ -2,6 +2,7 @@ mod hone_md;
 pub mod mcp;
 pub mod permissions;
 pub mod policy;
+pub mod redact;
 pub mod resolve;
 pub mod strategy;
 mod types;

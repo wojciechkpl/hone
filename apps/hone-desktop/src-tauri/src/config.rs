@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 /// Internally tagged so the flattened representation in [`DaemonProfile`]
 /// stays predictable on the wire: every profile carries `{ name, kind,
 /// ...variant fields }`. The frontend keys off `kind` to render.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DaemonMode {
     /// We spawn and supervise our own honed child.
@@ -25,6 +25,19 @@ pub enum DaemonMode {
     Sidecar,
     /// We speak HTTP to a daemon the user manages elsewhere.
     External { url: String, token: Option<String> },
+}
+
+impl std::fmt::Debug for DaemonMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DaemonMode::Sidecar => f.write_str("Sidecar"),
+            DaemonMode::External { url, token } => f
+                .debug_struct("External")
+                .field("url", url)
+                .field("token", &crate::redact::RedactedOpt(token))
+                .finish(),
+        }
+    }
 }
 
 /// One named daemon profile in the multi-daemon list.

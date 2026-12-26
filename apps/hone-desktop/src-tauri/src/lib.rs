@@ -10,6 +10,7 @@
 
 pub mod commands;
 pub mod config;
+mod redact;
 pub mod runtime;
 pub mod sse;
 pub mod supervisor;

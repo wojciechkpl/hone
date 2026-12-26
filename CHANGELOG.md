@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Security: API keys and tokens stay out of debug output and logs
+
+- **Debug output:** API keys, honed bearer tokens and MCP server `env` values now print as `<redacted>` in Rust `Debug` output. That covers the provider settings, the user config's `[provider]` and `[server]` tables, `.hone/mcp.json` server entries, honed's tunnel settings and the desktop app's daemon settings. Nothing printed these before, but one `dbg!`, debug log line or failed assertion would have printed the secret in full. Config files, API responses and comparisons still use the real values.
+- **MCP config warnings:** when `.hone/mcp.json` or `~/.config/hone/mcp.json` doesn't parse, the warning used to include serde_json's message, which quotes the bad value: for example, an `env` written as one string holding a token. It now gives only the file, the line and column, and the kind of error, such as `failed to parse MCP config, skipping path=.hone/mcp.json error=Data at line 3 column 64`.
+
 ### Security: language servers start only in folders you trust
 
 - **Before:** `hone` started the project's language server in any folder with a matching file:

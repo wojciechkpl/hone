@@ -731,7 +731,6 @@ async fn shutdown_signal(mut signals: Signals) {
 }
 
 /// Successful gate evaluation.
-#[derive(Debug)]
 struct AuthGateOk {
     /// Normalised token: `None` if absent, empty, or whitespace-only.
     /// Otherwise the trimmed token (whitespace stripped, never empty).
@@ -739,6 +738,22 @@ struct AuthGateOk {
     /// True iff the daemon is starting without a token (loopback or
     /// HONE_ALLOW_UNAUTH=1).  Caller should emit a runtime warning.
     warn_unauth: bool,
+}
+
+impl std::fmt::Debug for AuthGateOk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            normalized_token,
+            warn_unauth,
+        } = self;
+        f.debug_struct("AuthGateOk")
+            .field(
+                "normalized_token",
+                &hone_config::redact::RedactedOpt(normalized_token),
+            )
+            .field("warn_unauth", warn_unauth)
+            .finish()
+    }
 }
 
 /// Gate refusal — startup must not proceed.
@@ -972,5 +987,45 @@ mod auth_gate_tests {
             !r.warn_unauth,
             "warn flag must be off when a real token is set, even on loopback"
         );
+    }
+
+    // docs/plans/debug-redact-spec.md, type 6: the gate outcome's Debug hides the token.
+    #[test]
+    fn debug_of_the_gate_outcome_hides_the_token_and_keeps_the_other_field() {
+        let secret = "tok-test-SECRET-1234";
+        let ok = AuthGateOk {
+            normalized_token: Some(secret.to_owned()),
+            warn_unauth: true,
+        };
+        for out in [format!("{ok:?}"), format!("{ok:#?}")] {
+            assert!(!out.contains(secret), "{out}");
+            assert!(out.contains("AuthGateOk"), "{out}");
+            assert!(out.contains("normalized_token: Some(<redacted>)"), "{out}");
+            assert!(out.contains("warn_unauth: true"), "{out}");
+        }
+    }
+
+    #[test]
+    fn debug_of_the_gate_outcome_from_the_gate_hides_the_token() {
+        let secret = "tok-test-SECRET-1234";
+        let r = evaluate_auth_gate(Some(secret), "127.0.0.1", None).expect("should allow");
+        assert_eq!(
+            r.normalized_token.as_deref(),
+            Some(secret),
+            "equality of the real value"
+        );
+        assert!(!format!("{r:?}").contains(secret));
+        assert!(format!("{r:?}").contains("<redacted>"));
+    }
+
+    #[test]
+    fn debug_of_the_gate_outcome_prints_no_token_as_none() {
+        let ok = AuthGateOk {
+            normalized_token: None,
+            warn_unauth: false,
+        };
+        let out = format!("{ok:?}");
+        assert!(out.contains("normalized_token: None"), "{out}");
+        assert!(!out.contains("<redacted>"), "{out}");
     }
 }

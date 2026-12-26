@@ -46,12 +46,29 @@ pub enum SupervisorError {
 
 /// What we ran and where it listens. Returned to the frontend so it can
 /// build URLs to the daemon.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Clone, Serialize)]
 pub struct SidecarInfo {
     pub url: String,
     pub port: u16,
     pub pid: u32,
     pub bearer_token: Option<String>,
+}
+
+impl std::fmt::Debug for SidecarInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            url,
+            port,
+            pid,
+            bearer_token,
+        } = self;
+        f.debug_struct("SidecarInfo")
+            .field("url", url)
+            .field("port", port)
+            .field("pid", pid)
+            .field("bearer_token", &crate::redact::RedactedOpt(bearer_token))
+            .finish()
+    }
 }
 
 impl Drop for SidecarSupervisor {
