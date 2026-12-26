@@ -1,6 +1,6 @@
 # `hone configure`: change only `[provider]`, never the rest of the file
 
-Status: spec, 2026-12-25.
+Status: spec, 2026-12-25; review round 1 added rules 4 (read-only file, symlink errors), 8 (comments above a removed key), 12 (other users' access), 13 (the note's model id) and 13a (still refused).
 
 ## Problem
 
@@ -66,7 +66,13 @@ flowchart TD
 4. Any other read error (a directory at the path, no permission) is an `Err` that
    names the file. A symlink whose target doesn't exist is refused
    (`... is a symlink to a missing file`), so the wizard never creates a file in a
-   place the user didn't pick.
+   place the user didn't pick. Any other failure to follow the link (a loop, no
+   permission) is an `Err` that names the link and shows the I/O error; it doesn't
+   say "missing".
+   A file without write permission (for example mode `0444`) is refused:
+   `... is read-only; make it writable or remove it, then run \`hone configure\` again`.
+   The rename in rule 11 would otherwise replace it, since a rename needs write
+   permission on the folder, not the file.
 
 ### When the wizard checks
 
@@ -78,15 +84,19 @@ flowchart TD
 ### Changing the document
 
 7. Use `toml_edit` (add it to the workspace dependencies), so that everything outside
-   the keys below keeps its exact text, comments and order.
+   the keys below keeps its content, comments and order. `toml_edit` may change line
+   endings and spacing (see Out of scope); it never drops a key or a comment.
 8. In the `provider` table, and nowhere else:
    - set `name` and `model`;
    - set `api_key` when the chosen provider takes a key, and remove it otherwise, so
      an old provider's key isn't left behind under a provider that doesn't use it;
    - set `base_url` when the chosen provider has one, and remove it otherwise (for
      example after switching from Ollama to Anthropic).
-   Other keys and comments inside the table stay. If there is no `provider` table,
-   add one; where it goes in the file doesn't matter.
+   Other keys and comments inside the table stay. When a key is removed, the comment
+   lines above it stay: they move to the key that follows it in the table, or, if it
+   was the last key, to the end of the table. A comment at the end of the removed
+   key's own line goes with it. If there is no `provider` table, add one; where it
+   goes in the file doesn't matter.
 9. Keep `build_toml(provider, api_key, model) -> String`: the text for a new file,
    the same as rule 8 applied to an empty document. Its output must still load with
    `ConfigLayer::from_toml` and resolve without warnings, as the current tests check.
@@ -97,20 +107,38 @@ flowchart TD
     (a dotfiles repo, for example).
 11. Write the new text to a temporary file in the target's directory, created with
     `create_new`, flush and sync it, then rename it over the target. If any step
-    fails, remove the temporary file and return the `Err`; the target is unchanged.
-    No temporary file is left behind on success or failure.
+    fails, remove the temporary file (only if this run created it) and return the
+    `Err`; the target is unchanged. No temporary file is left behind on success or
+    failure.
 12. Permissions: an existing file keeps its mode. A new file is created with mode
     `0600` on Unix, because it holds an API key. Parent directories are created as
-    today.
+    today. One exception on Unix: when the saved document holds a secret
+    (`[provider] api_key` or `[server] auth_token`) and the mode gives other users
+    any access, clear those bits (`mode & !0o007`), set
+    `SaveReport.mode_tightened`, and have `run_wizard` print
+    `Note: <path> holds a key, so other users can no longer read it (mode now 0640).`
+    with the real mode. Files written by the old wizard were `0644`. The group bits
+    are left alone.
 
 ### Telling the user
 
-13. `save_provider` returns a `SaveReport { default_model: Option<String> }`. It is
-    `Some(value)` when the saved file has a top-level `default_model`, which takes
-    precedence over `[provider] model` (see `resolve.rs`, model choice).
-    `run_wizard` then prints
-    `Note: default_model = "<value>" in <path> takes precedence over the model you chose; remove that line to use <provider>:<model>.`
-    The wizard doesn't edit `default_model` itself.
+13. `save_provider` returns a `SaveReport` (fields in the contract below). Its
+    `default_model` is `Some(value)` when the saved file has a top-level
+    `default_model`, which takes precedence over `[provider] model` (see `resolve.rs`,
+    model choice). `default_model_note` then returns
+    `Note: default_model = "<value>" in <path> takes precedence over the model you chose; remove that line to use <id>.`
+    and `run_wizard` prints it. `<id>` is `model_id(provider, model)`, built with the
+    resolver's prefix map: `anthropic` → `anthropic:`, `openai`, `deepseek` and
+    `openrouter` → `openai:`, `ollama` → `ollama:`, `claude-cli` → `claude-cli:`.
+    There is no note when `default_model` equals that id. The wizard doesn't edit
+    `default_model` itself.
+13a. After writing, `save_provider` loads the saved text the way `hone` does
+    (`ConfigLayer::from_toml`, then `resolve` with only the user layer and no
+    environment). If that fails, `SaveReport.still_refused` holds the reason and
+    `run_wizard` prints `Note: hone will still refuse <path>: <reason>`, so a bad
+    value outside `[provider]` is reported now and not on the next run. The loader's
+    reasons carry key names, model ids and numbers, never the file's text (the
+    message is cut at the first quote).
 14. The success line says the file was updated and the other settings were kept,
     for example `Saved [provider] in <path>; other settings in the file are unchanged.`
     For a new file, `Created <path>.`
@@ -123,7 +151,20 @@ In-module tests in `bins/hone/src/configure.rs` (the crate is a binary), using
 `tempfile` (already a dev-dependency):
 
 ```rust
-pub(crate) struct SaveReport { pub default_model: Option<String> }
+pub(crate) struct SaveReport {
+    pub default_model: Option<String>,
+    pub mode_tightened: bool,
+    pub still_refused: Option<String>,
+}
+
+fn model_id(provider: &ProviderEntry, model: &str) -> String;
+
+fn default_model_note(
+    path: &Path,
+    default_model: Option<&str>,
+    provider: &ProviderEntry,
+    model: &str,
+) -> Option<String>;
 
 /// Ok when the file is missing or would be accepted by `save_provider`.
 fn check_existing(path: &Path) -> anyhow::Result<()>;
@@ -168,6 +209,31 @@ Cases:
     returns it in `SaveReport.default_model`.
 14. No temporary file is left in the directory after a save or a refused save.
 
+Added in review round 1:
+
+15. `model_id`: `deepseek` and `openrouter` give `openai:<model>`; the others give
+    their own prefix. `default_model_note` is `None` with no `default_model` and when
+    it equals `model_id(...)`; otherwise it names the path, the value and the id.
+16. Switching Anthropic to Ollama on a `[provider]` with a comment line above
+    `api_key`, and switching Ollama to Anthropic with a comment line above
+    `base_url` as the last key: the comment lines are still in the file and the
+    file loads.
+17. Unix: an existing `0644` file saved with an API key becomes `0640` and
+    `mode_tightened` is true; a `0644` file with `[server] auth_token` saved for
+    Ollama also becomes `0640`; a `0644` file with neither stays `0644` and
+    `mode_tightened` is false; case 12's `0640` stays `0640` with `mode_tightened`
+    false.
+18. Unix: a `0444` file is refused by `check_existing` and `save_provider`, the
+    message says read-only, and the bytes and mode are unchanged.
+19. Unix: a symlink loop is refused; the message names the link and doesn't say
+    "missing".
+20. Unix: a write that fails (the folder made read-only after the file was written)
+    returns `Err`, leaves no temporary file and leaves the target unchanged.
+21. `still_refused`: `None` for a file that loads; `Some` for a file with a bad
+    value outside `[provider]` (for example `[budget] daily_limit_usd = -1.0`) and
+    for an unknown key inside `[provider]`, and the reason names the table or key.
+    The save itself succeeds in both cases.
+
 ## Out of scope
 
 - The project file `.hone/config.toml`. It may also set `default_model`; the note
@@ -177,6 +243,15 @@ Cases:
 - Checking the rest of the file against the schema (unknown keys, the loader's
   64 KiB limit). The wizard changes only `[provider]`; `hone` reports the rest when
   it loads the file, as today.
+- Formatting `toml_edit` changes without losing anything: a CRLF file comes back
+  with LF line endings; top-level dotted `provider.*` keys mixed with other
+  top-level keys are grouped together; keys added to an inline table get
+  `toml_edit`'s spacing; a new `[provider]` may land before a comment at the end of
+  the file; a BOM is dropped.
+- Side effects of writing through a rename: other hard links to the file keep the
+  old text; the owner, group and extended attributes aren't copied; a folder
+  without write permission makes the save fail even when the file itself is
+  writable.
 - Grammar: `toml_edit` 0.25 reads TOML 1.1 and the loader (`toml` 0.8) reads 1.0. A
   file that uses 1.1-only syntax passes the wizard's check and still fails to load,
   as it did before; the wizard doesn't make it worse.
