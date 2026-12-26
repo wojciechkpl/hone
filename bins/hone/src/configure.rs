@@ -328,3 +328,449 @@ mod tests {
         assert_eq!(e.openai.api_key.as_deref(), Some(key.as_str()));
     }
 }
+
+// ── save_provider / check_existing (docs/plans/configure-keeps-config-spec.md) ─────────
+
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+    use hone_config::resolve::{ConfigLayer, resolve};
+    use std::path::Path;
+
+    fn prov(name: &str) -> &'static ProviderEntry {
+        PROVIDERS
+            .iter()
+            .find(|p| p.name == name)
+            .unwrap_or_else(|| panic!("no provider {name}"))
+    }
+
+    fn key() -> String {
+        format!("sk-{}", "fixture0123456789")
+    }
+
+    fn load(path: &Path) -> hone_config::resolve::Effective {
+        let raw = std::fs::read_to_string(path).unwrap();
+        let layer = ConfigLayer::from_toml(&path.display().to_string(), &raw)
+            .unwrap_or_else(|e| panic!("saved file must load: {e}\n{raw}"));
+        resolve(Some(&layer), None, None, &|_: &str| None)
+            .unwrap_or_else(|e| panic!("saved file must resolve: {e}\n{raw}"))
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn value(text: &str) -> toml::Value {
+        text.parse::<toml::Value>().unwrap()
+    }
+
+    // Case 1
+    #[test]
+    fn new_file_creates_parents_loads_and_reports_no_default_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a").join("b").join("config.toml");
+        let k = key();
+
+        let report =
+            save_provider(&path, prov("anthropic"), Some(&k), "claude-sonnet-4-5").unwrap();
+
+        assert_eq!(report.default_model, None);
+        let e = load(&path);
+        assert_eq!(
+            e.model.unwrap().model.as_str(),
+            "anthropic:claude-sonnet-4-5"
+        );
+        assert_eq!(e.anthropic.api_key.as_deref(), Some(k.as_str()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_file_has_mode_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sub").join("config.toml");
+
+        save_provider(&path, prov("openai"), Some(&key()), "gpt-4o").unwrap();
+
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    // Case 2
+    const RICH: &str = r#"# my hone config
+fallback_models = ["anthropic:claude-haiku-4-5"]
+
+[mcp]
+# projects I trust
+trusted_projects = ["/work/proj-a", "/work/proj-b"]
+
+[[routing]]
+task = "file_read"
+model = "anthropic:claude-haiku-4-5"
+
+[[routing]]
+task = "multi_file_edit"
+model = "anthropic:claude-sonnet-4-5"
+
+[pricing."anthropic:claude-sonnet-4-5"]
+input_per_million = 3.0
+output_per_million = 15.0
+
+[provider]
+name = "ollama"
+model = "llama3.2"
+base_url = "http://localhost:11434"
+
+[server]
+auth_token = "tok-fixture-0123456789"
+
+[budget]
+daily_limit_usd = 5.0
+
+[providers.ollama]
+base_url = "http://box:11434"
+"#;
+
+    fn outside_provider(text: &str) -> Vec<String> {
+        let mut inside = false;
+        let mut out = Vec::new();
+        for l in text.lines() {
+            let t = l.trim();
+            if t.starts_with('[') {
+                inside = t == "[provider]";
+            }
+            if !inside {
+                out.push(l.to_owned());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn existing_file_keeps_every_other_line_in_order_and_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, RICH).unwrap();
+        let before = load(&path);
+        assert_eq!(before.mcp_trusted_projects.len(), 2, "test premise");
+
+        let k = key();
+        save_provider(&path, prov("anthropic"), Some(&k), "claude-opus-4-5").unwrap();
+
+        let after_text = std::fs::read_to_string(&path).unwrap();
+        // Every line outside [provider] survives, in the same order (subsequence check).
+        let mut rest = after_text.lines();
+        for want in outside_provider(RICH) {
+            assert!(
+                rest.any(|l| l == want),
+                "line lost or reordered: {want:?}\n{after_text}"
+            );
+        }
+        // Structure: the document minus `provider` is equal.
+        let mut a = value(RICH);
+        let mut b = value(&after_text);
+        a.as_table_mut().unwrap().remove("provider");
+        b.as_table_mut().unwrap().remove("provider");
+        assert_eq!(a, b);
+        // And it still loads, with the same trusted projects.
+        let after = load(&path);
+        assert_eq!(after.mcp_trusted_projects, before.mcp_trusted_projects);
+        assert_eq!(after.anthropic.api_key.as_deref(), Some(k.as_str()));
+    }
+
+    // Case 3
+    #[test]
+    fn switching_from_ollama_to_anthropic_adds_the_key_and_drops_base_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, build_toml(prov("ollama"), None, "llama3.2")).unwrap();
+        let k = key();
+
+        save_provider(&path, prov("anthropic"), Some(&k), "claude-sonnet-4-5").unwrap();
+
+        let v = value(&std::fs::read_to_string(&path).unwrap());
+        let p = v["provider"].as_table().unwrap();
+        assert_eq!(p["name"].as_str(), Some("anthropic"));
+        assert_eq!(p["api_key"].as_str(), Some(k.as_str()));
+        assert!(!p.contains_key("base_url"), "{p:?}");
+    }
+
+    #[test]
+    fn switching_from_anthropic_to_ollama_drops_the_key_and_adds_base_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            build_toml(prov("anthropic"), Some(&key()), "claude-sonnet-4-5"),
+        )
+        .unwrap();
+
+        save_provider(&path, prov("ollama"), None, "qwen2.5-coder").unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains(&key()), "old key left behind: {text}");
+        let v = value(&text);
+        let p = v["provider"].as_table().unwrap();
+        assert_eq!(p["name"].as_str(), Some("ollama"));
+        assert_eq!(p["model"].as_str(), Some("qwen2.5-coder"));
+        assert_eq!(p["base_url"].as_str(), Some("http://localhost:11434"));
+        assert!(!p.contains_key("api_key"), "{p:?}");
+        assert_eq!(load(&path).ollama.default_model, "qwen2.5-coder");
+    }
+
+    // Case 4: the loader rejects unknown keys in [provider], so this one is checked
+    // textually and with toml::Value, not by loading.
+    #[test]
+    fn comment_and_extra_key_inside_provider_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "[provider]\n# keep this comment\nname = \"openai\"\nmodel = \"gpt-4o\"\nnote_to_self = \"keep me\"\n",
+        )
+        .unwrap();
+
+        save_provider(&path, prov("anthropic"), Some(&key()), "claude-sonnet-4-5").unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# keep this comment"), "{text}");
+        assert!(text.contains("note_to_self = \"keep me\""), "{text}");
+        let v = value(&text);
+        assert_eq!(v["provider"]["name"].as_str(), Some("anthropic"));
+        assert_eq!(v["provider"]["note_to_self"].as_str(), Some("keep me"));
+    }
+
+    // Case 5
+    #[test]
+    fn inline_table_provider_is_updated_in_place_and_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "provider = { name = \"openai\", model = \"gpt-4o\" }\n[mcp]\ntrusted_projects = [\"/work/x\"]\n",
+        )
+        .unwrap();
+
+        save_provider(&path, prov("anthropic"), Some(&key()), "claude-sonnet-4-5").unwrap();
+
+        let e = load(&path);
+        assert_eq!(
+            e.model.unwrap().model.as_str(),
+            "anthropic:claude-sonnet-4-5"
+        );
+        assert_eq!(e.mcp_trusted_projects.len(), 1);
+        let v = value(&std::fs::read_to_string(&path).unwrap());
+        assert_eq!(v["provider"]["name"].as_str(), Some("anthropic"));
+    }
+
+    #[test]
+    fn dotted_key_provider_is_updated_in_place_and_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "provider.name = \"openai\"\nprovider.model = \"gpt-4o\"\n[mcp]\ntrusted_projects = [\"/work/x\"]\n",
+        )
+        .unwrap();
+
+        save_provider(&path, prov("ollama"), None, "llama3.2").unwrap();
+
+        let e = load(&path);
+        assert_eq!(e.model.unwrap().model.as_str(), "ollama:llama3.2");
+        assert_eq!(e.mcp_trusted_projects.len(), 1);
+    }
+
+    // Case 6
+    #[test]
+    fn empty_and_whitespace_only_files_are_treated_as_new() {
+        for body in ["", "  \n\t\n"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("config.toml");
+            std::fs::write(&path, body).unwrap();
+            check_existing(&path).unwrap();
+
+            let r = save_provider(&path, prov("openai"), Some(&key()), "gpt-4o").unwrap();
+
+            assert_eq!(r.default_model, None);
+            assert_eq!(load(&path).openai.default_model, "gpt-4o");
+        }
+    }
+
+    // Case 7
+    #[test]
+    fn invalid_toml_is_refused_with_path_line_and_column_and_no_file_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let secret = format!("sk-{}", "leakcheck0123456789");
+        let body = format!("[provider]\nname = \"openai\"\napi_key = {secret}\n");
+        std::fs::write(&path, &body).unwrap();
+
+        let e1 = check_existing(&path).expect_err("check_existing must refuse");
+        let e2 = save_provider(&path, prov("anthropic"), Some(&key()), "claude-sonnet-4-5")
+            .expect_err("save_provider must refuse");
+
+        for e in [e1, e2] {
+            let msg = format!("{e:#}");
+            assert!(msg.contains(&path.display().to_string()), "{msg}");
+            assert!(msg.contains("line 3"), "{msg}");
+            assert!(msg.contains("column"), "{msg}");
+            assert!(!msg.contains(&secret), "message quotes the file: {msg}");
+            assert!(!msg.contains("api_key"), "message quotes the file: {msg}");
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), body.as_bytes());
+    }
+
+    // Case 8
+    #[test]
+    fn non_utf8_file_is_refused_and_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let body: &[u8] = b"[provider]\nname = \"\xff\"\n";
+        std::fs::write(&path, body).unwrap();
+
+        assert!(check_existing(&path).is_err());
+        assert!(save_provider(&path, prov("openai"), Some(&key()), "gpt-4o").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), body);
+    }
+
+    // Case 9
+    #[test]
+    fn provider_that_is_not_a_table_is_refused_and_unchanged() {
+        for body in ["provider = \"x\"\n", "[[provider]]\nname = \"openai\"\n"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("config.toml");
+            std::fs::write(&path, body).unwrap();
+
+            assert!(check_existing(&path).is_err(), "{body}");
+            assert!(
+                save_provider(&path, prov("openai"), Some(&key()), "gpt-4o").is_err(),
+                "{body}"
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), body.as_bytes());
+        }
+    }
+
+    // Case 10
+    #[test]
+    fn directory_at_the_path_is_an_error_naming_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::create_dir(&path).unwrap();
+
+        let e1 = check_existing(&path).expect_err("check");
+        let e2 = save_provider(&path, prov("openai"), Some(&key()), "gpt-4o").expect_err("save");
+
+        assert!(format!("{e1:#}").contains(&path.display().to_string()));
+        assert!(format!("{e2:#}").contains(&path.display().to_string()));
+        assert!(path.is_dir());
+    }
+
+    // Case 11
+    #[cfg(unix)]
+    #[test]
+    fn symlink_stays_a_link_and_the_target_gets_the_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_dir = dir.path().join("dotfiles");
+        std::fs::create_dir(&real_dir).unwrap();
+        let target = real_dir.join("config.toml");
+        std::fs::write(&target, RICH).unwrap();
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        save_provider(&link, prov("anthropic"), Some(&key()), "claude-opus-4-5").unwrap();
+
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link was replaced by a file"
+        );
+        let text = std::fs::read_to_string(&target).unwrap();
+        assert!(text.contains("trusted_projects"), "{text}");
+        assert!(text.contains("claude-opus-4-5"), "{text}");
+        assert_eq!(load(&target).mcp_trusted_projects.len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_to_a_missing_file_is_refused_and_nothing_is_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("elsewhere").join("config.toml");
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink(&missing, &link).unwrap();
+
+        let e1 = check_existing(&link).expect_err("check");
+        let e2 = save_provider(&link, prov("openai"), Some(&key()), "gpt-4o").expect_err("save");
+
+        assert!(format!("{e1:#}").contains("symlink"), "{e1:#}");
+        assert!(format!("{e2:#}").contains("symlink"), "{e2:#}");
+        assert!(!missing.exists());
+        assert!(!missing.parent().unwrap().exists());
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+
+    // Case 12
+    #[cfg(unix)]
+    #[test]
+    fn existing_file_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, RICH).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+
+        save_provider(&path, prov("openai"), Some(&key()), "gpt-4o").unwrap();
+
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640);
+    }
+
+    // Case 13
+    #[test]
+    fn default_model_is_kept_and_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "default_model = \"ollama:qwen2.5-coder\"\n").unwrap();
+
+        let r = save_provider(&path, prov("anthropic"), Some(&key()), "claude-sonnet-4-5").unwrap();
+
+        assert_eq!(r.default_model.as_deref(), Some("ollama:qwen2.5-coder"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("default_model = \"ollama:qwen2.5-coder\""),
+            "{text}"
+        );
+    }
+
+    // Case 14
+    #[test]
+    fn no_temporary_file_is_left_after_a_save_or_a_refused_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let ok = dir.path().join("config.toml");
+        std::fs::write(&ok, RICH).unwrap();
+        save_provider(&ok, prov("openai"), Some(&key()), "gpt-4o").unwrap();
+        assert_eq!(names(dir.path()), vec!["config.toml"]);
+
+        let bad_dir = tempfile::tempdir().unwrap();
+        let bad = bad_dir.path().join("config.toml");
+        std::fs::write(&bad, "provider = \"x\"\n").unwrap();
+        let _ = save_provider(&bad, prov("openai"), Some(&key()), "gpt-4o");
+        assert_eq!(names(bad_dir.path()), vec!["config.toml"]);
+
+        let new_dir = tempfile::tempdir().unwrap();
+        let fresh = new_dir.path().join("config.toml");
+        save_provider(&fresh, prov("ollama"), None, "llama3.2").unwrap();
+        assert_eq!(names(new_dir.path()), vec!["config.toml"]);
+    }
+}
