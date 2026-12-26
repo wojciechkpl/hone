@@ -189,6 +189,7 @@ Recent highlights. They are all in the `[Unreleased]` section of the [CHANGELOG]
   - With no permission files, nothing changes. See the [permissions guide](docs/permissions-and-sandbox.md).
 - **Project MCP servers only in folders you trust.** A repository's `.hone/mcp.json` starts its servers only when its folder is in `[mcp] trusted_projects` in `~/.config/hone/config.toml`. Elsewhere Hone skips the file and says so, and your own `~/.config/hone/mcp.json` wins a name clash.
 - **Language servers only in folders you trust.** `rust-analyzer`, `pyright`, `typescript-language-server` and `gopls` run a repository's code, so Hone starts them only in folders listed in `[mcp] trusted_projects` too. Elsewhere, if the server is installed, Hone says so and the LSP tools say why they are off.
+- **`hone configure` keeps your settings.** Running the wizard again changes only `[provider]` in `~/.config/hone/config.toml`; `trusted_projects`, routing, pricing and the rest stay. A file it can't read is left alone, with the line and column of the problem.
 - **Approvals on every turn.** The TUI asks before edits and commands on every turn, and `--step` asks before each call. In a complex prompt or a `/plan` Run, the specialist workers ask too. The approval menu names the worker, and "always" covers the rest of the session.
 
 ```toml
@@ -1042,7 +1043,7 @@ HONE_CONTEXT_WINDOW=32768 hone "Read README.md and summarise it in one sentence"
 
 - **Tunnel target.** If `ss` shows another address than `127.0.0.1:11434`, put that address in the `ssh -L` command.
 - **Context length.** Hone doesn't tell Ollama how much context to use, and its own prompt already takes about 4,000 tokens. The server needs 32k or more. Without `HONE_CONTEXT_WINDOW`, Hone can send more than the server accepts, and Ollama answers with error 400 ("the prompt is longer than the context length").
-- **Edit the file by hand.** `hone configure` replaces the whole `config.toml`.
+- **`hone configure` keeps this table.** It changes only `[provider]`, and `[providers.ollama].base_url` wins over the `base_url` the wizard writes.
 
 The [tutorial](docs/tutorials/local-model-remote-gpu.md) has every step, the context settings, troubleshooting and security notes.
 

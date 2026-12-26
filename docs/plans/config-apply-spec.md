@@ -82,7 +82,7 @@ flowchart LR
 | # | Requirement |
 |---|---|
 | C12 | A file that can't be read or parsed, an unknown key, a wrong type, an unknown provider name, a `default_model` without a known prefix, or a negative / non-finite limit stops `hone` with **exit 2** and `hone: config error in <path>: <reason>`, like a broken `permissions.toml`. This applies to commands that start a model (TUI, one-shot, `--json`, `eval`, `spec`) |
-| C13 | `hone configure` still runs when the existing file is broken (it rewrites it). `session`, `memory` and the other subcommands that don't start a model don't read `config.toml` |
+| C13 | `hone configure` doesn't go through the strict loader: it changes only `[provider]`, keeps the rest of the file, and refuses a file that isn't valid TOML, naming the line and column (`configure-keeps-config-spec.md`, 2026-12-25; it used to rewrite a broken file). `session`, `memory` and the other subcommands that don't start a model don't read `config.toml` |
 | C14 | Warnings (C3, C4, C6 in a project file; C8) go to **stderr** as `hone: warning: <path>: <message>`, once per start, never to stdout (so `--json` output stays clean) |
 | C15 | The line parser `configure::load_wizard_config` / `WizardConfig` is removed; the strict loader is the only reader. A file written by `build_toml` loads without error or warning |
 

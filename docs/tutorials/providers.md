@@ -67,7 +67,7 @@ base_url = "https://api.anthropic.com"  # optional override
 api_key_env = "MY_ANTHROPIC_KEY"        # read the key from this variable, not ANTHROPIC_API_KEY
 ```
 
-There is no key setting in this table. The key comes from `ANTHROPIC_API_KEY` (or the variable `api_key_env` names), or from `hone configure`, which saves it in the same file in plain text. `hone configure` replaces the whole file with just a `[provider]` table, so anything else in it, such as this table, `fallback_models`, `[[routing]]` and `[pricing]`, is lost. See [config.toml](../configuration.md#configtoml).
+There is no key setting in this table. The key comes from `ANTHROPIC_API_KEY` (or the variable `api_key_env` names), or from `hone configure`, which saves it in the same file in plain text. `hone configure` changes only the `[provider]` table and keeps the rest of the file, this table included. See [What `hone configure` writes](../configuration.md#what-hone-configure-writes).
 
 **Models:** any Claude model id, for example `claude-opus-5-5`, `claude-sonnet-5-5` or
 `claude-haiku-5-5`. Hone's built-in prices cover every current Claude model (see

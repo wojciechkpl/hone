@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Fixed: `hone configure` keeps the rest of `config.toml`
+
+- **Before:** the wizard wrote a new `~/.config/hone/config.toml` holding only its `[provider]` table, without reading the old file. Running it again deleted everything else: `[mcp] trusted_projects` (so every project became untrusted again for MCP servers and language servers), `[[routing]]`, `fallback_models`, `[pricing]`, `[server] auth_token`, `default_model`, `[providers.*]` and comments. It did the same to a file that didn't parse.
+- **Now:**
+  - The wizard changes only `name`, `model`, `api_key` and `base_url` in `[provider]`, and keeps everything else, comments included. It removes `api_key` or `base_url` when the new provider doesn't use it; in a `[provider]` table, the comment lines above the removed key stay.
+  - A file that isn't valid TOML or UTF-8, or is read-only, is refused before the first question, with the line and column of the problem and none of the file's text. The file is left as it was.
+  - The file is written to a temporary file and renamed into place, so a crash or a full disk can't leave half a file. A symlinked `config.toml` stays a symlink and the file it points to is updated.
+  - A new file is readable only by you. An existing file keeps its mode, except that a file holding a key is made readable only by you (`0600`): files from the old wizard were readable by every local account.
+  - After saving, the wizard says when a `default_model` in the file will win over the model you chose, and when `hone` will still refuse the file because of something the wizard didn't change.
+
 ### Fixed: the desktop app no longer overwrites files it can't read
 
 - **Installing an MCP server:** when the project's `.hone/mcp.json` didn't parse (a trailing comma was enough), the desktop app treated it as empty, added the new server and wrote the file back. Every other server in it was deleted, `env` tokens included. Now the install stops with an error such as `/p/.hone/mcp.json is not valid JSON (syntax error at line 3, column 5); fix or remove it, then try again`, and the file is left as it was. An empty file still counts as having no servers.
