@@ -176,11 +176,29 @@ pub fn run_wizard() -> Result<()> {
     let report = save_provider(&config_path, provider, api_key.as_deref(), &model)?;
 
     // Step 5: success
-    if let Some(dm) = &report.default_model {
+    if let Some(note) = default_model_note(
+        &config_path,
+        report.default_model.as_deref(),
+        provider,
+        &model,
+    ) {
+        println!("{note}\n");
+    }
+    #[cfg(unix)]
+    if report.mode_tightened {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&config_path)
+            .map(|m| m.permissions().mode() & 0o777)
+            .unwrap_or(0);
         println!(
-            "Note: default_model = \"{dm}\" in {} takes precedence over the model you chose; remove that line to use {}:{model}.\n",
-            config_path.display(),
-            provider.name
+            "Note: {} holds a key, so other users can no longer read it (mode now {mode:04o}).\n",
+            config_path.display()
+        );
+    }
+    if let Some(why) = &report.still_refused {
+        println!(
+            "Note: hone will still refuse {}: {why}\n",
+            config_path.display()
         );
     }
     if existed {
@@ -213,6 +231,37 @@ fn build_toml(provider: &ProviderEntry, api_key: Option<&str>, model: &str) -> S
 pub(crate) struct SaveReport {
     /// The top-level `default_model`, which takes precedence over `[provider] model`.
     pub default_model: Option<String>,
+    /// Unix: the file held a secret and other users had access; those bits were cleared.
+    pub mode_tightened: bool,
+    /// Why `hone` would still refuse the saved file (a bad value outside `[provider]`).
+    pub still_refused: Option<String>,
+}
+
+/// The model id the resolver derives from `[provider]` (it maps deepseek and openrouter to
+/// the `openai:` prefix).
+fn model_id(provider: &ProviderEntry, model: &str) -> String {
+    let prefix = match provider.name {
+        "deepseek" | "openrouter" => "openai",
+        other => other,
+    };
+    format!("{prefix}:{model}")
+}
+
+/// The note for a top-level `default_model` that overrides the wizard's choice.
+fn default_model_note(
+    path: &Path,
+    default_model: Option<&str>,
+    provider: &ProviderEntry,
+    model: &str,
+) -> Option<String> {
+    let dm = default_model?;
+    let id = model_id(provider, model);
+    (dm != id).then(|| {
+        format!(
+            "Note: default_model = \"{dm}\" in {} takes precedence over the model you chose; remove that line to use {id}.",
+            path.display()
+        )
+    })
 }
 
 const FIX_HINT: &str = "fix or remove it, then run `hone configure` again";
@@ -229,11 +278,18 @@ fn line_col(text: &str, at: usize) -> (usize, usize) {
 /// Follow a symlink to its final target; refuse one that points at nothing.
 fn resolve_target(path: &Path) -> Result<PathBuf> {
     match std::fs::symlink_metadata(path) {
-        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(path).map_err(|_| {
-            anyhow::anyhow!(
-                "{} is a symlink to a missing file; {FIX_HINT}",
-                path.display()
-            )
+        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(path).map_err(|e| {
+            if e.kind() == io::ErrorKind::NotFound {
+                anyhow::anyhow!(
+                    "{} is a symlink to a missing file; {FIX_HINT}",
+                    path.display()
+                )
+            } else {
+                anyhow::anyhow!(
+                    "{} is a symlink that can't be followed: {e}; {FIX_HINT}",
+                    path.display()
+                )
+            }
         }),
         _ => Ok(path.to_path_buf()),
     }
@@ -242,6 +298,30 @@ fn resolve_target(path: &Path) -> Result<PathBuf> {
 /// Read and check the config file. A missing or whitespace-only file is a new document.
 /// The message never quotes the file's text: it holds keys and tokens.
 fn read_document(path: &Path) -> Result<toml_edit::DocumentMut> {
+    // Probe real writability (owner, ACLs, immutable flag), not just the mode bits: the
+    // rename would replace a file we can't write. Opening for write changes nothing.
+    if let Ok(m) = std::fs::metadata(path)
+        && m.is_file()
+    {
+        let denied = || {
+            anyhow::anyhow!(
+                "{} is read-only; make it writable or remove it, then run `hone configure` again",
+                path.display()
+            )
+        };
+        if m.permissions().readonly() {
+            return Err(denied());
+        }
+        match std::fs::OpenOptions::new().write(true).open(path) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Err(denied()),
+            Err(e) => {
+                return Err(
+                    anyhow::Error::new(e).context(format!("failed to read {}", path.display()))
+                );
+            }
+        }
+    }
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(toml_edit::DocumentMut::new()),
@@ -304,25 +384,81 @@ fn apply_provider(
     if doc.get("provider").is_none() {
         doc.insert("provider", toml_edit::Item::Table(toml_edit::Table::new()));
     }
-    let table = doc
-        .get_mut("provider")
-        .and_then(|i| i.as_table_like_mut())
-        .ok_or_else(|| anyhow::anyhow!("`provider` is not a table"))?;
-    set_str(table, "name", provider.name);
+    set_str(provider_table(doc)?, "name", provider.name);
     match api_key {
-        Some(k) if provider.needs_key => set_str(table, "api_key", k),
-        _ => {
-            table.remove("api_key");
-        }
+        Some(k) if provider.needs_key => set_str(provider_table(doc)?, "api_key", k),
+        _ => remove_key(doc, "api_key"),
     }
-    set_str(table, "model", model);
+    set_str(provider_table(doc)?, "model", model);
     match provider.base_url {
-        Some(u) => set_str(table, "base_url", u),
-        None => {
-            table.remove("base_url");
-        }
+        Some(u) => set_str(provider_table(doc)?, "base_url", u),
+        None => remove_key(doc, "base_url"),
     }
     Ok(())
+}
+
+fn provider_table(doc: &mut toml_edit::DocumentMut) -> Result<&mut dyn toml_edit::TableLike> {
+    doc.get_mut("provider")
+        .and_then(|i| i.as_table_like_mut())
+        .ok_or_else(|| anyhow::anyhow!("`provider` is not a table"))
+}
+
+/// Remove `key` from `[provider]`. The comment lines above it move to the next key (as
+/// part of that key's leading text), or, for the last key, to the end of the previous
+/// key's line group, so they stay at the end of the table. A comment on the removed key's
+/// own line goes with it. Inline and dotted tables keep no such comments, so they just lose
+/// the key.
+fn remove_key(doc: &mut toml_edit::DocumentMut, key: &str) {
+    let Some(item) = doc.get_mut("provider") else {
+        return;
+    };
+    if let Some(t) = item.as_table_mut()
+        && !t.is_dotted()
+    {
+        let comments: Vec<String> = t
+            .key(key)
+            .and_then(|k| k.leaf_decor().prefix())
+            .and_then(|p| p.as_str())
+            .map(|p| {
+                p.lines()
+                    .map(str::trim)
+                    .filter(|l| l.starts_with('#'))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !comments.is_empty() {
+            let keys: Vec<String> = t.iter().map(|(k, _)| k.to_owned()).collect();
+            let pos = keys.iter().position(|k| k == key);
+            let block = comments.join("\n");
+            if let Some(pos) = pos {
+                if let Some(next) = keys.get(pos + 1) {
+                    if let Some(mut k) = t.key_mut(next) {
+                        let old = k
+                            .leaf_decor()
+                            .prefix()
+                            .and_then(|p| p.as_str())
+                            .unwrap_or("")
+                            .to_owned();
+                        k.leaf_decor_mut().set_prefix(format!("{block}\n{old}"));
+                    }
+                } else if pos > 0
+                    && let Some(v) = t.get_mut(&keys[pos - 1]).and_then(|i| i.as_value_mut())
+                {
+                    let old = v
+                        .decor()
+                        .suffix()
+                        .and_then(|p| p.as_str())
+                        .unwrap_or("")
+                        .to_owned();
+                    v.decor_mut().set_suffix(format!("{old}\n{block}"));
+                }
+            }
+        }
+    }
+    if let Some(t) = item.as_table_like_mut() {
+        t.remove(key);
+    }
 }
 
 /// Update `[provider]` in `path` and keep the rest of the file. The new text goes to a
@@ -341,20 +477,84 @@ fn save_provider(
         .get("default_model")
         .and_then(|i| i.as_str())
         .map(str::to_owned);
-    write_atomically(&target, doc.to_string().as_bytes())?;
-    Ok(SaveReport { default_model })
+    let text = doc.to_string();
+
+    // Unix: a file holding a secret must not stay readable by other users.
+    #[cfg(unix)]
+    let tightened_mode = {
+        use std::os::unix::fs::PermissionsExt;
+        let has_secret = |table: &str, key: &str| {
+            doc.get(table)
+                .and_then(|t| t.as_table_like())
+                .and_then(|t| t.get(key))
+                .and_then(|v| v.as_str())
+                .is_some_and(|v| !v.is_empty())
+        };
+        let mode = std::fs::metadata(&target)
+            .ok()
+            .map(|m| m.permissions().mode() & 0o777);
+        match mode {
+            Some(m)
+                if m & 0o007 != 0
+                    && (has_secret("provider", "api_key")
+                        || has_secret("server", "auth_token")) =>
+            {
+                Some(m & !0o007)
+            }
+            _ => None,
+        }
+    };
+    #[cfg(not(unix))]
+    let tightened_mode: Option<u32> = None;
+
+    write_atomically(&target, text.as_bytes(), tightened_mode)?;
+    Ok(SaveReport {
+        default_model,
+        mode_tightened: tightened_mode.is_some(),
+        still_refused: still_refused(&target, &text),
+    })
+}
+
+/// Load `text` the way `hone` does (user layer only, no environment); the reason when that
+/// fails. Resolver warnings are ignored. The loader's reasons carry key names and numbers,
+/// not the file's text, but the message is still cut at its first line and first quote.
+fn still_refused(target: &Path, text: &str) -> Option<String> {
+    let layer = match hone_config::resolve::ConfigLayer::from_toml(target, text) {
+        Ok(l) => l,
+        Err(e) => return Some(reason_of(e)),
+    };
+    hone_config::resolve::resolve(Some(&layer), None, None, &|_| None)
+        .err()
+        .map(reason_of)
+}
+
+fn reason_of(e: hone_config::ConfigError) -> String {
+    let full = match e {
+        hone_config::ConfigError::InvalidField { reason, .. } => reason,
+        other => other.to_string(),
+    };
+    let line = full.lines().next().unwrap_or("");
+    line.split('"').next().unwrap_or("").trim_end().to_owned()
 }
 
 /// Write `bytes` to `target` through a temp file in the same folder plus a rename. An
 /// existing file keeps its mode; a new one is created `0600` (it holds an API key).
-fn write_atomically(target: &Path, bytes: &[u8]) -> Result<()> {
+fn write_atomically(target: &Path, bytes: &[u8], mode: Option<u32>) -> Result<()> {
     let dir = match target.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
         _ => PathBuf::from("."),
     };
     std::fs::create_dir_all(&dir)
         .with_context(|| format!("failed to create config dir {}", dir.display()))?;
-    let existing_perms = std::fs::metadata(target).ok().map(|m| m.permissions());
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut existing_perms = std::fs::metadata(target).ok().map(|m| m.permissions());
+    #[cfg(unix)]
+    if let Some(m) = mode {
+        use std::os::unix::fs::PermissionsExt;
+        existing_perms = Some(std::fs::Permissions::from_mode(m));
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
     let name = target
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -364,28 +564,31 @@ fn write_atomically(target: &Path, bytes: &[u8]) -> Result<()> {
         .map_or(0, |d| d.subsec_nanos());
     let tmp = dir.join(format!(".{name}.hone-tmp-{}-{nanos}", std::process::id()));
 
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let fail = |e: io::Error| {
+        anyhow::Error::new(e).context(format!("failed to write config to {}", target.display()))
+    };
+    // Nothing to clean up when the open fails: this run created no file.
+    let mut f = opts.open(&tmp).map_err(fail)?;
     let result = (|| -> io::Result<()> {
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut f = opts.open(&tmp)?;
         f.write_all(bytes)?;
         f.flush()?;
         if let Some(perms) = existing_perms {
             f.set_permissions(perms)?;
         }
         f.sync_all()?;
-        drop(f);
         std::fs::rename(&tmp, target)
     })();
+    drop(f);
     if let Err(e) = result {
         let _ = std::fs::remove_file(&tmp);
-        return Err(anyhow::Error::new(e)
-            .context(format!("failed to write config to {}", target.display())));
+        return Err(fail(e));
     }
     Ok(())
 }

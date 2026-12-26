@@ -69,7 +69,8 @@ flowchart TD
    place the user didn't pick. Any other failure to follow the link (a loop, no
    permission) is an `Err` that names the link and shows the I/O error; it doesn't
    say "missing".
-   A file without write permission (for example mode `0444`) is refused:
+   A file this user can't write (mode `0444`, another owner, an ACL) is refused. The
+   check opens the file for writing, without creating, truncating or writing:
    `... is read-only; make it writable or remove it, then run \`hone configure\` again`.
    The rename in rule 11 would otherwise replace it, since a rename needs write
    permission on the folder, not the file.
@@ -248,6 +249,10 @@ Added in review round 1:
   top-level keys are grouped together; keys added to an inline table get
   `toml_edit`'s spacing; a new `[provider]` may land before a comment at the end of
   the file; a BOM is dropped.
+- Comment lines above a removed key are moved only in a `[provider]` table. In an
+  inline table or with dotted `provider.*` keys they go with the key. When the
+  removed key was the last one and the wizard has just added `api_key`, the moved
+  comment ends up above `api_key`.
 - Side effects of writing through a rename: other hard links to the file keep the
   old text; the owner, group and extended attributes aren't copied; a folder
   without write permission makes the save fail even when the file itself is
