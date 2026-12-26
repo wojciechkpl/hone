@@ -1115,13 +1115,18 @@ base_url = "http://box:11434"
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        std::fs::write(&path, RICH).unwrap();
+        std::fs::write(
+            &path,
+            "# no secrets here\n[mcp]\ntrusted_projects = [\"/work/x\"]\n",
+        )
+        .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
 
-        save_provider(&path, prov("openai"), Some(&key()), "gpt-4o").unwrap();
+        let r = save_provider(&path, prov("ollama"), None, "llama3.2").unwrap();
 
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o640);
+        assert!(!r.mode_tightened);
     }
 
     // Case 13
@@ -1261,7 +1266,7 @@ base_url = "http://box:11434"
 
     #[cfg(unix)]
     #[test]
-    fn a_0644_file_saved_with_an_api_key_becomes_0640_and_reports_it() {
+    fn a_0644_file_saved_with_an_api_key_becomes_0600_and_reports_it() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, RICH).unwrap();
@@ -1269,13 +1274,13 @@ base_url = "http://box:11434"
 
         let r = save_provider(&path, prov("anthropic"), Some(&key()), "claude-opus-4-5").unwrap();
 
-        assert_eq!(mode_of(&path), 0o640);
+        assert_eq!(mode_of(&path), 0o600);
         assert!(r.mode_tightened);
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_0644_file_with_a_server_token_saved_for_ollama_becomes_0640() {
+    fn a_0644_file_with_a_server_token_saved_for_ollama_becomes_0600() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "[server]\nauth_token = \"tok-fixture-0123456789\"\n").unwrap();
@@ -1283,7 +1288,7 @@ base_url = "http://box:11434"
 
         let r = save_provider(&path, prov("ollama"), None, "llama3.2").unwrap();
 
-        assert_eq!(mode_of(&path), 0o640);
+        assert_eq!(mode_of(&path), 0o600);
         assert!(r.mode_tightened);
     }
 
@@ -1303,7 +1308,7 @@ base_url = "http://box:11434"
 
     #[cfg(unix)]
     #[test]
-    fn a_0640_file_with_a_key_stays_0640_and_is_not_reported_as_tightened() {
+    fn a_0640_file_with_a_key_becomes_0600_and_reports_it() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, RICH).unwrap();
@@ -1311,12 +1316,25 @@ base_url = "http://box:11434"
 
         let r = save_provider(&path, prov("openai"), Some(&key()), "gpt-4o").unwrap();
 
-        assert_eq!(mode_of(&path), 0o640);
+        assert_eq!(mode_of(&path), 0o600);
+        assert!(r.mode_tightened);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_0600_file_with_a_key_stays_0600_and_is_not_reported_as_tightened() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, RICH).unwrap();
+        set_mode(&path, 0o600);
+
+        let r = save_provider(&path, prov("openai"), Some(&key()), "gpt-4o").unwrap();
+
+        assert_eq!(mode_of(&path), 0o600);
         assert!(!r.mode_tightened);
     }
 
-    // Case 18 (as root the write would succeed, so this passes for the wrong reason there;
-    // bins/hone has no libc dependency to skip on).
+    // Case 18 (the `readonly()` pre-check refuses 0444 even for root).
     #[cfg(unix)]
     #[test]
     fn a_read_only_file_is_refused_and_left_unchanged() {
@@ -1363,14 +1381,28 @@ base_url = "http://box:11434"
         );
     }
 
-    // Case 20. Restores the folder's mode even when an assertion fails. As root the write
-    // would succeed (no libc here to skip on).
+    // Case 20. Restores the folder's mode even when an assertion fails. As root a read-only
+    // folder still accepts writes, so the tests probe for that and return early.
     #[cfg(unix)]
     struct RestoreMode(std::path::PathBuf);
     #[cfg(unix)]
     impl Drop for RestoreMode {
         fn drop(&mut self) {
             set_mode(&self.0, 0o755);
+        }
+    }
+
+    /// True when the (read-only) folder still accepts a new file, as it does for root. The
+    /// probe is removed again.
+    #[cfg(unix)]
+    fn folder_still_writable(dir: &Path) -> bool {
+        let probe = dir.join("probe");
+        match std::fs::File::create(&probe) {
+            Ok(_) => {
+                let _ = std::fs::remove_file(&probe);
+                true
+            }
+            Err(_) => false,
         }
     }
 
@@ -1382,6 +1414,9 @@ base_url = "http://box:11434"
         std::fs::write(&path, RICH).unwrap();
         let _restore = RestoreMode(dir.path().to_path_buf());
         set_mode(dir.path(), 0o555);
+        if folder_still_writable(dir.path()) {
+            return;
+        }
 
         let res = save_provider(&path, prov("openai"), Some(&key()), "gpt-4o");
 
@@ -1427,5 +1462,52 @@ base_url = "http://box:11434"
         let why = r.still_refused.expect("hone would refuse an unknown key");
         assert!(why.contains("note_to_self"), "{why}");
         assert!(!why.contains("keep me"), "{why}");
+    }
+
+    // Case 22
+    #[cfg(unix)]
+    #[test]
+    fn check_existing_refuses_a_file_in_a_read_only_folder_naming_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, RICH).unwrap();
+        let _restore = RestoreMode(dir.path().to_path_buf());
+        set_mode(dir.path(), 0o555);
+        if folder_still_writable(dir.path()) {
+            return;
+        }
+
+        let e = check_existing(&path).expect_err("a read-only folder must be refused up front");
+
+        let msg = format!("{e:#}");
+        assert!(msg.contains(&dir.path().display().to_string()), "{msg}");
+        assert!(msg.contains("read-only"), "{msg}");
+        set_mode(dir.path(), 0o755);
+        assert_eq!(std::fs::read(&path).unwrap(), RICH.as_bytes());
+    }
+
+    // Case 23: `sub` is an unknown field for the loader, so the file is checked as text and
+    // with toml::Value, not loaded.
+    #[test]
+    fn comment_above_a_removed_key_stays_when_a_dotted_key_follows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let k = key();
+        std::fs::write(
+            &path,
+            format!(
+                "[provider]\nname = \"anthropic\"\n# rotate in March\napi_key = \"{k}\"\nsub.x = 1\nmodel = \"c\"\n"
+            ),
+        )
+        .unwrap();
+
+        save_provider(&path, prov("ollama"), None, "llama3.2").unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# rotate in March"), "{text}");
+        assert!(!text.contains(&k), "{text}");
+        let v = value(&text);
+        assert_eq!(v["provider"]["sub"]["x"].as_integer(), Some(1), "{text}");
+        assert_eq!(v["provider"]["name"].as_str(), Some("ollama"));
     }
 }
