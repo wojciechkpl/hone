@@ -104,6 +104,7 @@ arboard = "3"
 # Parsing
 pulldown-cmark = "0.12"
 toml = "0.8"
+toml_edit = "0.25"
 serde_yaml = "0.9"
 
 # Git

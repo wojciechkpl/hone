@@ -1,12 +1,14 @@
 //! Interactive configuration wizard for `hone configure`.
 //!
 //! Guides the user through provider selection, API key entry, and model
-//! selection, then writes `~/.config/hone/config.toml`.
+//! selection, then updates the `[provider]` table of `~/.config/hone/config.toml` and keeps
+//! everything else in the file (other tables, comments, order). A file that doesn't parse is
+//! refused, never overwritten (`docs/plans/configure-keeps-config-spec.md`).
 //!
-//! No extra dependencies — input is read via `std::io::stdin().read_line()`.
+//! Input is read via `std::io::stdin().read_line()`.
 
 use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
@@ -87,9 +89,13 @@ const PROVIDERS: &[ProviderEntry] = &[
 
 // ── Wizard entry point ────────────────────────────────────────────────────────
 
-/// Run the interactive configure wizard.  Writes config to
-/// `~/.config/hone/config.toml` on success.
+/// Run the interactive configure wizard. On success it updates `[provider]` in
+/// `~/.config/hone/config.toml` (creating the file if needed) and keeps the rest.
 pub fn run_wizard() -> Result<()> {
+    // Refuse a file we can't update before asking the user anything.
+    let config_path = config_path()?;
+    check_existing(&config_path)?;
+
     let stdin = io::stdin();
     let mut input = stdin.lock();
 
@@ -165,44 +171,223 @@ pub fn run_wizard() -> Result<()> {
 
     println!("\nSelected model: {model}\n");
 
-    // Step 4: write config
-    let config_path = config_path()?;
-    if let Some(parent) = config_path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create config dir {}", parent.display()))?;
-    }
-
-    let toml = build_toml(provider, api_key.as_deref(), &model);
-    std::fs::write(&config_path, &toml)
-        .with_context(|| format!("failed to write config to {}", config_path.display()))?;
+    // Step 4: update config
+    let existed = std::fs::metadata(&config_path).is_ok();
+    let report = save_provider(&config_path, provider, api_key.as_deref(), &model)?;
 
     // Step 5: success
-    println!("Step 4: Configuration saved to {}\n", config_path.display());
-    println!("Configuration saved! Try: hone 'hello world'\n");
+    if let Some(dm) = &report.default_model {
+        println!(
+            "Note: default_model = \"{dm}\" in {} takes precedence over the model you chose; remove that line to use {}:{model}.\n",
+            config_path.display(),
+            provider.name
+        );
+    }
+    if existed {
+        println!(
+            "Saved [provider] in {}; other settings in the file are unchanged.\n",
+            config_path.display()
+        );
+    } else {
+        println!("Created {}.\n", config_path.display());
+    }
+    println!("Try: hone 'hello world'\n");
 
     Ok(())
 }
 
 // ── TOML generation ───────────────────────────────────────────────────────────
 
+/// The text of a new config file: the provider keys applied to an empty document.
+/// (Only the tests use it now that `save_provider` edits the document in place.)
+#[cfg_attr(not(test), allow(dead_code))]
 fn build_toml(provider: &ProviderEntry, api_key: Option<&str>, model: &str) -> String {
-    let mut out = String::new();
+    let mut doc = toml_edit::DocumentMut::new();
+    // An empty document has no `provider`, so applying cannot be refused.
+    let _ = apply_provider(&mut doc, provider, api_key, model);
+    doc.to_string()
+}
 
-    out.push_str("[provider]\n");
-    out.push_str(&format!("name = {:?}\n", provider.name));
+/// What `save_provider` found in the saved file.
+#[derive(Debug)]
+pub(crate) struct SaveReport {
+    /// The top-level `default_model`, which takes precedence over `[provider] model`.
+    pub default_model: Option<String>,
+}
 
-    if let Some(key) = api_key {
-        out.push_str(&format!("api_key = {:?}\n", key));
+const FIX_HINT: &str = "fix or remove it, then run `hone configure` again";
+
+/// 1-based line and column (in chars) of byte offset `at` in `text`.
+fn line_col(text: &str, at: usize) -> (usize, usize) {
+    let at = at.min(text.len());
+    let before = text.get(..at).unwrap_or("");
+    let line = before.matches('\n').count() + 1;
+    let col = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+    (line, col)
+}
+
+/// Follow a symlink to its final target; refuse one that points at nothing.
+fn resolve_target(path: &Path) -> Result<PathBuf> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(path).map_err(|_| {
+            anyhow::anyhow!(
+                "{} is a symlink to a missing file; {FIX_HINT}",
+                path.display()
+            )
+        }),
+        _ => Ok(path.to_path_buf()),
     }
+}
 
-    out.push_str(&format!("model = {:?}\n", model));
-
-    if let Some(url) = provider.base_url {
-        out.push('\n');
-        out.push_str(&format!("base_url = {:?}\n", url));
+/// Read and check the config file. A missing or whitespace-only file is a new document.
+/// The message never quotes the file's text: it holds keys and tokens.
+fn read_document(path: &Path) -> Result<toml_edit::DocumentMut> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(toml_edit::DocumentMut::new()),
+        Err(e) => {
+            return Err(anyhow::Error::new(e).context(format!("failed to read {}", path.display())));
+        }
+    };
+    let text = String::from_utf8(bytes)
+        .map_err(|_| anyhow::anyhow!("{} is not valid UTF-8; {FIX_HINT}", path.display()))?;
+    if text.trim().is_empty() {
+        return Ok(toml_edit::DocumentMut::new());
     }
+    let doc = text.parse::<toml_edit::DocumentMut>().map_err(|e| {
+        let (line, col) = line_col(&text, e.span().map_or(0, |s| s.start));
+        anyhow::anyhow!(
+            "{} is not valid TOML (line {line}, column {col}); {FIX_HINT}",
+            path.display()
+        )
+    })?;
+    match doc.get("provider") {
+        None => {}
+        Some(item) if item.as_table_like().is_some() => {}
+        Some(_) => anyhow::bail!(
+            "{} has a `provider` entry that is not a table; {FIX_HINT}",
+            path.display()
+        ),
+    }
+    Ok(doc)
+}
 
-    out
+/// Ok when the file is missing or `save_provider` would accept it.
+fn check_existing(path: &Path) -> Result<()> {
+    let target = resolve_target(path)?;
+    read_document(&target).map(|_| ())
+}
+
+/// Set a string value in place, keeping the old value's surrounding whitespace and comment.
+fn set_str(table: &mut dyn toml_edit::TableLike, key: &str, new: &str) {
+    let mut v = toml_edit::value(new);
+    if let Some(old) = table.get(key).and_then(|i| i.as_value())
+        && let Some(nv) = v.as_value_mut()
+    {
+        *nv.decor_mut() = old.decor().clone();
+    }
+    match table.get_mut(key) {
+        Some(slot) => *slot = v,
+        None => {
+            table.insert(key, v);
+        }
+    }
+}
+
+/// Change only the four provider keys; everything else stays as it was.
+fn apply_provider(
+    doc: &mut toml_edit::DocumentMut,
+    provider: &ProviderEntry,
+    api_key: Option<&str>,
+    model: &str,
+) -> Result<()> {
+    if doc.get("provider").is_none() {
+        doc.insert("provider", toml_edit::Item::Table(toml_edit::Table::new()));
+    }
+    let table = doc
+        .get_mut("provider")
+        .and_then(|i| i.as_table_like_mut())
+        .ok_or_else(|| anyhow::anyhow!("`provider` is not a table"))?;
+    set_str(table, "name", provider.name);
+    match api_key {
+        Some(k) if provider.needs_key => set_str(table, "api_key", k),
+        _ => {
+            table.remove("api_key");
+        }
+    }
+    set_str(table, "model", model);
+    match provider.base_url {
+        Some(u) => set_str(table, "base_url", u),
+        None => {
+            table.remove("base_url");
+        }
+    }
+    Ok(())
+}
+
+/// Update `[provider]` in `path` and keep the rest of the file. The new text goes to a
+/// temporary file next to the target, which is then renamed over it.
+fn save_provider(
+    path: &Path,
+    provider: &ProviderEntry,
+    api_key: Option<&str>,
+    model: &str,
+) -> Result<SaveReport> {
+    let target = resolve_target(path)?;
+    let mut doc = read_document(&target)?;
+    apply_provider(&mut doc, provider, api_key, model)
+        .with_context(|| format!("failed to update {}", target.display()))?;
+    let default_model = doc
+        .get("default_model")
+        .and_then(|i| i.as_str())
+        .map(str::to_owned);
+    write_atomically(&target, doc.to_string().as_bytes())?;
+    Ok(SaveReport { default_model })
+}
+
+/// Write `bytes` to `target` through a temp file in the same folder plus a rename. An
+/// existing file keeps its mode; a new one is created `0600` (it holds an API key).
+fn write_atomically(target: &Path, bytes: &[u8]) -> Result<()> {
+    let dir = match target.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    std::fs::create_dir_all(&dir)
+        .with_context(|| format!("failed to create config dir {}", dir.display()))?;
+    let existing_perms = std::fs::metadata(target).ok().map(|m| m.permissions());
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "config.toml".to_owned());
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let tmp = dir.join(format!(".{name}.hone-tmp-{}-{nanos}", std::process::id()));
+
+    let result = (|| -> io::Result<()> {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp)?;
+        f.write_all(bytes)?;
+        f.flush()?;
+        if let Some(perms) = existing_perms {
+            f.set_permissions(perms)?;
+        }
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, target)
+    })();
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(anyhow::Error::new(e)
+            .context(format!("failed to write config to {}", target.display())));
+    }
+    Ok(())
 }
 
 // ── Config path ───────────────────────────────────────────────────────────────
@@ -350,7 +535,7 @@ mod save_tests {
 
     fn load(path: &Path) -> hone_config::resolve::Effective {
         let raw = std::fs::read_to_string(path).unwrap();
-        let layer = ConfigLayer::from_toml(&path.display().to_string(), &raw)
+        let layer = ConfigLayer::from_toml(path, &raw)
             .unwrap_or_else(|e| panic!("saved file must load: {e}\n{raw}"));
         resolve(Some(&layer), None, None, &|_: &str| None)
             .unwrap_or_else(|e| panic!("saved file must resolve: {e}\n{raw}"))
